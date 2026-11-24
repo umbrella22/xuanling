@@ -23,10 +23,14 @@ fn codex_config(program: std::path::PathBuf, model: Option<String>) -> (AdapterC
     let adapters = AdapterConfigs {
         codex: Some(CodexConfig {
             program,
-            version: version.clone(),
+            version: Some(version.clone()),
             sandbox: "read-only".to_string(),
             skip_git_repo_check: true,
+            api_base_url: None,
             model,
+            reasoning_effort: None,
+            profile: None,
+            ignore_user_config: false,
         }),
         ..AdapterConfigs::default()
     };

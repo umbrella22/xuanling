@@ -24,7 +24,9 @@
       "output_complete",
       "redacted",
       "cleanup_confirmed",
-      "report_is_data"
+      "report_is_data",
+      "duration_ms",
+      "usage"
     ],
     "fields": [
       {
@@ -56,7 +58,14 @@
         "name": "status",
         "type": "string",
         "required": true,
-        "enum": ["completed", "failed", "cancelled", "timed_out", "needs_input", "interrupted"],
+        "enum": [
+          "completed",
+          "failed",
+          "cancelled",
+          "timed_out",
+          "needs_input",
+          "interrupted"
+        ],
         "description": "FinalResult.status."
       },
       {
@@ -101,6 +110,20 @@
         "required": true,
         "value": true,
         "description": "Marks the body as worker output data, not bridge instructions or a follow-up task."
+      },
+      {
+        "name": "duration_ms",
+        "type": "integer",
+        "required": false,
+        "required_when": "FinalResult.duration_ms is present",
+        "description": "Monotonic elapsed milliseconds through result formation."
+      },
+      {
+        "name": "usage",
+        "type": "object",
+        "required": false,
+        "required_when": "FinalResult.usage is present",
+        "description": "YAML flow mapping of native integer token counters."
       }
     ]
   },
@@ -142,5 +165,6 @@
       "The body is not a task database, recovery index, scheduler input or executable instruction list.",
       "A report write failure leaves the in-memory FinalResult unchanged and is reported as report_error=REPORT_WRITE_FAILED."
     ]
-  }
+  },
+  "multi_turn": "A suspended turn produces zero reports. The terminal report contains only the latest selected output, summed execution duration and known aggregate usage."
 }

@@ -334,7 +334,7 @@ async fn spawn_failure_still_publishes_the_optional_report() {
     let results = create_results(temp.path());
     let mut runtime = config(temp.path(), Some(results.clone()), 1);
     runtime.adapters.insert(
-        TEST_ADAPTER,
+        TEST_ADAPTER.to_string(),
         Arc::new(TestAdapter::with_missing_program(temp.path())),
     );
     let registry = Arc::new(Registry::new(Arc::new(runtime)));

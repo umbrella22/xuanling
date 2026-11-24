@@ -1,18 +1,37 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { resolveBinary } from "../packages/harness-bridge/lib/launcher.js";
+import { resolveBinary, verifiedPlatformBinary } from "../packages/harness-bridge/lib/launcher.js";
 import { TARGETS, detectTarget } from "../packages/harness-bridge/lib/targets.js";
 
 const darwin = TARGETS["darwin-arm64"];
 const noPackage = () => {
   throw new Error("not installed");
 };
+
+test("--print-bin resolves an absolute path and rejects modified platform bytes", async (t) => {
+  const directory = await tempDir("hb-verified-");
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const binary = path.join(directory, darwin.binary);
+  const manifest = path.join(directory, "package.json");
+  await mkdir(path.dirname(binary), { recursive: true });
+  await writeFile(binary, "native fixture");
+  await writeFile(manifest, JSON.stringify({ harnessBridgeBinary: {
+    binary: darwin.binary,
+    target: darwin.rustTarget,
+    sha256: createHash("sha256").update("native fixture").digest("hex"),
+  } }));
+  const options = { target: darwin, resolvePackageJson: () => manifest };
+  assert.equal(verifiedPlatformBinary(options), binary);
+  await writeFile(binary, "modified bytes");
+  assert.throws(() => verifiedPlatformBinary(options), /SHA-256 verification failed/);
+});
 
 async function tempDir(prefix) {
   return mkdtemp(path.join(os.tmpdir(), prefix));

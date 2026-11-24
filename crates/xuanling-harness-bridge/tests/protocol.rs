@@ -1,5 +1,5 @@
 //! W1/W3 protocol tests: the compiled bridge speaks newline-delimited JSON-RPC
-//! over stdio, exposes exactly the four control tools, reports honest health
+//! over stdio, exposes the public control tools, reports honest health
 //! limits/capabilities, and maps domain failures to structured tool errors and
 //! protocol failures to JSON-RPC `-32602`.
 
@@ -25,7 +25,7 @@ fn health(process: &mut support::McpProcess) -> serde_json::Value {
 }
 
 #[test]
-fn tools_list_has_exactly_the_four_control_tools() {
+fn topology_a_tool_contract_has_exactly_six_control_tools() {
     let temp = tempfile::tempdir().expect("temp dir");
     let mut server = start(temp.path());
 
@@ -42,11 +42,13 @@ fn tools_list_has_exactly_the_four_control_tools() {
         names,
         vec![
             "harness_cancel".to_string(),
+            "harness_continue".to_string(),
+            "harness_finish".to_string(),
             "harness_health".to_string(),
             "harness_submit".to_string(),
             "harness_wait".to_string(),
         ],
-        "the public surface must stay at four tools"
+        "the public surface must match the six-tool contract"
     );
 
     let submit = tools
@@ -249,4 +251,305 @@ fn unknown_tools_and_malformed_arguments_are_invalid_params() {
 
     let status = server.shutdown();
     assert!(status.success(), "bridge exited uncleanly: {status}");
+}
+
+#[test]
+fn named_worker_probes_and_projects_only_job_metadata() {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("bridge-config.json");
+    std::fs::write(&path, json!({
+        "workspaces": {"test": temp.path()},
+        "results_dir": temp.path(),
+        "env_allowlist": ["BRIDGE_PROBE_TEST_SECRET"],
+        "adapters": {"dsh": {"program": support::fake_worker(), "version": "0.2.1"}},
+        "workers": {
+            "codex-review": {"kind":"codex", "program": support::fake_worker(), "model":"fixture", "reasoning_effort":"medium", "ignore_user_config":true},
+            "codex-deep": {"kind":"codex", "program": support::fake_worker(), "version":"0.160.0", "profile":"bridge-deep"}
+        }
+    }).to_string()).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_harness-bridge"))
+        .args(["doctor", "--config"])
+        .arg(&path)
+        .env("BRIDGE_PROBE_TEST_SECRET", "doctor-test-value")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let doctor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        doctor["workers"]["codex-review"]["detected_version"],
+        "0.171.0"
+    );
+    assert_eq!(doctor["workers"]["codex-deep"]["version_matches"], false);
+    assert_eq!(
+        doctor["env_allowlist"]["BRIDGE_PROBE_TEST_SECRET"]["present"],
+        true
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("doctor-test-value"));
+
+    let mut server = support::McpProcess::start(&path);
+    server.initialize();
+    let data = health(&mut server);
+    let review = data["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|worker| worker["id"] == "codex-review")
+        .unwrap();
+    assert_eq!(review["kind"], "codex");
+    assert_eq!(review["version"], "0.171.0");
+    assert_eq!(review["model"], "fixture");
+    assert_eq!(review["submittable"], true);
+    let blocked = data["adapters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|worker| worker["id"] == "dsh")
+        .unwrap();
+    assert_eq!(blocked["submittable"], false);
+    assert_eq!(
+        blocked["blocked_code"],
+        "NATIVE_SESSION_PERSISTENCE_UNSUPPORTED"
+    );
+
+    let request = json!({
+        "instance_id":data["instance_id"], "request_id":"activity", "adapter":"codex-review",
+        "workspace_id":"test", "prompt":json!({"scenario":"activity"}).to_string()
+    });
+    let submitted = support::call_tool(&mut server, "harness_submit", request.clone());
+    let job_id = &support::tool_structured(&submitted)["job_id"];
+    assert!(job_id.is_string(), "{submitted}");
+    let max_wait = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let response = support::call_tool(
+            &mut server,
+            "harness_wait",
+            json!({"job_id":job_id,"wait_ms":50}),
+        );
+        let wait = support::tool_structured(&response);
+        assert_eq!(wait["state"], "pending");
+        assert!(!wait.to_string().contains("PROCESS-ONLY-MARKER"));
+        if wait["protocol_events_seen"] == 1 {
+            assert!(wait["job_elapsed_ms"].is_u64());
+            assert!(wait["last_activity_age_ms"].is_u64());
+            assert!(wait["elapsed_ms"].is_u64());
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < max_wait,
+            "worker activity never observed"
+        );
+    }
+    let response = support::call_tool(&mut server, "harness_cancel", json!({"job_id":job_id}));
+    assert_eq!(
+        support::tool_structured(&response)["result"]["cleanup"]["confirmed"],
+        true
+    );
+
+    let mut request = request;
+    request["request_id"] = json!("usage");
+    request["prompt"] = json!(json!({"scenario":"success","report_usage":true}).to_string());
+    request["save_result"] = json!(true);
+    let submitted = support::call_tool(&mut server, "harness_submit", request);
+    let job_id = &support::tool_structured(&submitted)["job_id"];
+    let settled = support::call_tool(
+        &mut server,
+        "harness_wait",
+        json!({"job_id":job_id,"wait_ms":5000}),
+    );
+    let wait = support::tool_structured(&settled);
+    assert!(wait.get("job_elapsed_ms").is_none());
+    let result = &wait["result"];
+    assert_eq!(result["worker_final_output"], "OK");
+    assert_eq!(
+        result["usage"],
+        json!({"input_tokens":12,"cached_input_tokens":0,"output_tokens":4,"reasoning_output_tokens":2})
+    );
+    assert!(result["duration_ms"].is_u64());
+    let report =
+        std::fs::read_to_string(result["report_path"].as_str().expect("report path")).unwrap();
+    assert!(report.contains(&format!("duration_ms: {}\n", result["duration_ms"])));
+    assert!(report.contains("usage: {"));
+    assert!(!report.contains("PROCESS-ONLY-MARKER"));
+    assert!(server.shutdown().success());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn topology_a_cross_review_releases_slot_and_finishes_once() {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().expect("workspace");
+    let results = temp.path().join("results");
+    std::fs::create_dir(&results).unwrap();
+    let config = temp.path().join("bridge-config.json");
+    std::fs::write(&config, json!({
+        "workspaces": {"test":temp.path()},
+        "results_dir": results,
+        "max_active_jobs": 1,
+        "workers": {"worker": {"kind":"codex", "program":support::fake_worker(), "version":"0.171.0", "ignore_user_config":true}}
+    }).to_string()).unwrap();
+    let mut server = support::McpProcess::start(&config);
+    server.initialize();
+    let instance_id = health(&mut server)["instance_id"].clone();
+    let submit = |request_id: &str, continuable: bool| {
+        json!({
+            "instance_id":instance_id, "request_id":request_id, "adapter":"worker", "workspace_id":"test",
+            "continuable":continuable, "save_result":continuable,
+            "prompt":json!({"scenario": if continuable { "session" } else { "success" }, "text":"FIRST", "scratch_marker":temp.path().join("scratch-path")}).to_string()
+        })
+    };
+    let submitted = support::call_tool(&mut server, "harness_submit", submit("multi", true));
+    let job = support::tool_structured(&submitted)["job_id"].clone();
+    assert!(job.is_string(), "multi-turn submission failed: {submitted}");
+    let waited = support::call_tool(&mut server, "harness_wait", json!({"job_id":job}));
+    let first = support::tool_structured(&waited);
+    assert_eq!(first["state"], "turn_ready", "{waited}");
+    assert_eq!(first["turn"], 1);
+    assert_eq!(first["turn_result"]["worker_output"], "FIRST");
+    assert!(
+        !first
+            .to_string()
+            .contains("00000000-0000-4000-8000-000000000001")
+    );
+    assert_eq!(std::fs::read_dir(&results).unwrap().count(), 0);
+
+    let next = support::call_tool(&mut server, "harness_submit", submit("review", false));
+    let reviewer = support::tool_structured(&next)["job_id"].clone();
+    assert!(
+        reviewer.is_string(),
+        "suspended job kept its active slot: {next}"
+    );
+    let reviewed = support::call_tool(&mut server, "harness_wait", json!({"job_id":reviewer}));
+    assert_eq!(support::tool_structured(&reviewed)["state"], "final");
+
+    let followup = json!({"job_id":job,"request_id":"second","prompt":json!({"scenario":"session", "text":"SECOND"}).to_string()});
+    let response = support::call_tool(&mut server, "harness_continue", followup.clone());
+    assert_eq!(support::tool_structured(&response)["turn"], 2);
+    let replay = support::call_tool(&mut server, "harness_continue", followup);
+    assert_eq!(support::tool_structured(&replay)["turn"], 2);
+    assert_eq!(support::tool_structured(&replay)["reused"], true);
+    let waited = support::call_tool(&mut server, "harness_wait", json!({"job_id":job}));
+    let turn = support::tool_structured(&waited);
+    assert_eq!(turn["state"], "turn_ready");
+    assert_eq!(turn["turn_result"]["worker_output"], "SECOND");
+    assert!(!turn.to_string().contains("FIRST"));
+    assert_eq!(turn["turn_result"]["usage"]["input_tokens"], 12);
+
+    let finished = support::call_tool(&mut server, "harness_finish", json!({"job_id":job}));
+    let final_result = support::tool_structured(&finished);
+    assert_eq!(final_result["status"], "completed");
+    assert_eq!(final_result["worker_final_output"], "SECOND");
+    assert_eq!(final_result["usage"]["input_tokens"], 24);
+    assert_eq!(final_result["cleanup"]["confirmed"], true);
+    let scratch = std::fs::read_to_string(temp.path().join("scratch-path")).unwrap();
+    assert!(!Path::new(&scratch).exists(), "job scratch leaked");
+    let replay = support::call_tool(&mut server, "harness_finish", json!({"job_id":job}));
+    assert_eq!(support::tool_structured(&replay), final_result);
+    assert_eq!(std::fs::read_dir(&results).unwrap().count(), 1);
+    assert!(server.shutdown().success());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn topology_a_conflicting_session_stays_out_of_tool_result_and_report() {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("bridge-config.json");
+    std::fs::write(&config, json!({
+        "workspaces": {"test":temp.path()},
+        "results_dir": temp.path(),
+        "workers": {"worker": {"kind":"codex", "program":support::fake_worker(), "version":"0.171.0", "ignore_user_config":true}}
+    }).to_string()).unwrap();
+    let mut server = support::McpProcess::start(&config);
+    server.initialize();
+    let instance_id = health(&mut server)["instance_id"].clone();
+    for (request_id, conflicting) in [
+        ("conflict", "00000000-0000-4000-8000-000000000002"),
+        ("malformed", "invalid/private-session-marker"),
+    ] {
+        let submitted = support::call_tool(
+            &mut server,
+            "harness_submit",
+            json!({
+                "instance_id":instance_id, "request_id":request_id, "adapter":"worker", "workspace_id":"test",
+                "continuable":true, "save_result":true,
+                "prompt":json!({"scenario":"session", "conflicting_session_id":conflicting}).to_string()
+            }),
+        );
+        let job = support::tool_structured(&submitted)["job_id"].clone();
+        assert!(job.is_string(), "submission failed: {submitted}");
+        let waited = support::call_tool(&mut server, "harness_wait", json!({"job_id":job}));
+        let wait = support::tool_structured(&waited);
+        assert_eq!(wait["state"], "final");
+        let result = &wait["result"];
+        assert_eq!(result["status"], "failed");
+        assert!(result["worker_final_output"].is_null());
+        let report = std::fs::read_to_string(result["report_path"].as_str().unwrap()).unwrap();
+        assert!(!waited.to_string().contains(conflicting), "{waited}");
+        assert!(!report.contains(conflicting), "{report}");
+        assert_eq!(result["error"]["code"], "STREAM_INCOMPLETE");
+        assert_eq!(result["cleanup"]["confirmed"], true);
+    }
+    assert!(server.shutdown().success());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn topology_a_zcode_reports_redaction_on_the_published_answer() {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("bridge-config.json");
+    let worker = support::fake_worker();
+    std::fs::write(&config, json!({
+        "workspaces": {"test":temp.path()},
+        "results_dir": temp.path(),
+        "workers": {"worker": {"kind":"zcode", "runner":worker, "script":worker, "version":"0.18.0", "mode":"plan"}}
+    }).to_string()).unwrap();
+    let mut server = support::McpProcess::start(&config);
+    server.initialize();
+    let instance_id = health(&mut server)["instance_id"].clone();
+    let native_id = "sess_native_session_canary";
+    for (request_id, text, expected_redacted, expected_output) in [
+        ("echo", native_id, true, "[REDACTED]"),
+        ("plain", "OK", false, "OK"),
+    ] {
+        let submitted = support::call_tool(
+            &mut server,
+            "harness_submit",
+            json!({
+                "instance_id":instance_id, "request_id":request_id, "adapter":"worker", "workspace_id":"test",
+                "continuable":true, "save_result":true,
+                "prompt":json!({"session_id":native_id, "text":text, "stderr": "secret: sk-only-in-stderr-canary"}).to_string()
+            }),
+        );
+        let job = support::tool_structured(&submitted)["job_id"].clone();
+        assert!(job.is_string(), "submission failed: {submitted}");
+        let waited = support::call_tool(&mut server, "harness_wait", json!({"job_id":job}));
+        let wait = support::tool_structured(&waited);
+        assert_eq!(wait["state"], "turn_ready", "{waited}");
+        assert_eq!(wait["turn_result"]["worker_output"], expected_output);
+        assert_eq!(
+            wait["turn_result"]["redacted"], expected_redacted,
+            "{waited}"
+        );
+        assert_eq!(wait["turn_result"]["output_complete"], !expected_redacted);
+        assert!(!waited.to_string().contains(native_id));
+        let finished = support::call_tool(&mut server, "harness_finish", json!({"job_id":job}));
+        let result = support::tool_structured(&finished);
+        assert_eq!(result["worker_final_output"], expected_output);
+        assert_eq!(result["redacted"], expected_redacted);
+        assert_eq!(result["output_complete"], !expected_redacted);
+        let report = std::fs::read_to_string(result["report_path"].as_str().unwrap()).unwrap();
+        assert!(
+            report.contains(&format!("redacted: {expected_redacted}\n")),
+            "{report}"
+        );
+        assert!(report.contains(expected_output));
+        assert!(!report.contains(native_id));
+    }
+    assert!(server.shutdown().success());
 }

@@ -226,22 +226,26 @@ impl Collector for TestCollector {
                 xuanling_harness_bridge::collector::bound_diagnostic(&message, &limits, redactor);
             redacted |= changed;
             return Collected {
+                continuation: None,
                 outcome: RunOutcome::Failed { code, message },
                 final_text: final_text.take(),
                 output_complete: false,
                 diagnostic,
                 protocol_incomplete,
                 redacted,
+                usage: None,
             };
         }
         match final_text {
             Some(text) if !text.trim().is_empty() => Collected {
+                continuation: None,
                 outcome: RunOutcome::Completed,
                 final_text: Some(text),
                 output_complete: !protocol_incomplete,
                 diagnostic,
                 protocol_incomplete,
                 redacted,
+                usage: None,
             },
             _ => Collected::stream_incomplete("test protocol final event missing")
                 .with_diagnostic(diagnostic)
@@ -274,11 +278,12 @@ pub fn config(temp: &Path, results_dir: Option<PathBuf>, max_active_jobs: usize)
         env_allowlist: Vec::new(),
         secret_env: Vec::new(),
         adapters: Default::default(),
+        workers: Default::default(),
     };
     let mut config = RuntimeConfig::from_config(raw).expect("test config");
     config
         .adapters
-        .insert(TEST_ADAPTER, Arc::new(TestAdapter::new()));
+        .insert(TEST_ADAPTER.to_string(), Arc::new(TestAdapter::new()));
     config
 }
 
@@ -292,6 +297,7 @@ pub fn input(instance_id: &str, request_id: &str, prompt: &str, save_result: boo
         task_file: None,
         save_result,
         deadline_at: None,
+        deadline_ms: None,
     }
 }
 
@@ -309,6 +315,9 @@ pub async fn run_one(registry: Arc<Registry>, input: SubmitInput) -> FinalResult
 pub fn final_result(outcome: xuanling_harness_bridge::jobs::WaitOutcome) -> FinalResult {
     match outcome {
         xuanling_harness_bridge::jobs::WaitOutcome::Final(result) => result,
+        xuanling_harness_bridge::jobs::WaitOutcome::Turn { .. } => {
+            panic!("single-turn job suspended unexpectedly")
+        }
         xuanling_harness_bridge::jobs::WaitOutcome::Pending { status, .. } => {
             panic!("expected final result, got {status}")
         }

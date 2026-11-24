@@ -24,7 +24,7 @@ fn claude_config(program: std::path::PathBuf, model: Option<String>) -> (Adapter
     let adapters = AdapterConfigs {
         claude: Some(ClaudeConfig {
             program,
-            version: version.clone(),
+            version: Some(version.clone()),
             permission_mode: "manual".to_string(),
             allowed_tools: Vec::new(),
             model,

@@ -3,10 +3,11 @@
 //! Domain failures are returned to the controller as structured tool errors; a
 //! protocol failure (unknown tool, malformed arguments) is an MCP `-32602`.
 
+use schemars::JsonSchema;
 use serde::Serialize;
 
 /// Stable machine-readable failure codes (plan §10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     InvalidRequest,
@@ -29,6 +30,7 @@ pub enum ErrorCode {
     CleanupUnconfirmed,
     JobNotFound,
     JobContextLost,
+    InvalidJobPhase,
     ResultTooLarge,
     ReportWriteFailed,
     SensitivePayload,
@@ -60,6 +62,7 @@ impl ErrorCode {
             Self::CleanupUnconfirmed => "CLEANUP_UNCONFIRMED",
             Self::JobNotFound => "JOB_NOT_FOUND",
             Self::JobContextLost => "JOB_CONTEXT_LOST",
+            Self::InvalidJobPhase => "INVALID_JOB_PHASE",
             Self::ResultTooLarge => "RESULT_TOO_LARGE",
             Self::ReportWriteFailed => "REPORT_WRITE_FAILED",
             Self::SensitivePayload => "SENSITIVE_PAYLOAD",

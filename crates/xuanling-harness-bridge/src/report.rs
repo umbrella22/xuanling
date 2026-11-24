@@ -12,6 +12,7 @@ use cap_std::fs::{Dir, OpenOptions};
 use same_file::Handle;
 use uuid::Uuid;
 
+use crate::collector::NativeUsage;
 use crate::error::{BridgeError, ErrorCode};
 use crate::jobs::{Cleanup, ResultError, TerminalStatus};
 
@@ -68,6 +69,8 @@ pub struct ReportInput<'a> {
     pub status: TerminalStatus,
     pub started_at: &'a str,
     pub finished_at: &'a str,
+    pub duration_ms: Option<u64>,
+    pub usage: Option<&'a NativeUsage>,
     pub exit_code: Option<i32>,
     pub output_complete: bool,
     pub redacted: bool,
@@ -179,10 +182,6 @@ output_complete: {}
 redacted: {}
 cleanup_confirmed: {}
 report_is_data: true
----
-
-## Worker final answer
-
 ",
         job_id,
         harness,
@@ -195,6 +194,17 @@ report_is_data: true
         input.redacted,
         input.cleanup.confirmed,
     );
+    use std::fmt::Write as _;
+    if let Some(duration_ms) = input.duration_ms {
+        let _ = writeln!(text, "duration_ms: {duration_ms}");
+    }
+    if let Some(usage) = input.usage {
+        // A JSON object is also a YAML flow mapping. NativeUsage contains only
+        // fixed keys and optional integer values.
+        let usage = serde_json::to_string(usage).expect("integer usage counters serialize");
+        let _ = writeln!(text, "usage: {usage}");
+    }
+    text.push_str("---\n\n## Worker final answer\n\n");
     match input.final_output {
         Some(output) => {
             text.push_str(output);

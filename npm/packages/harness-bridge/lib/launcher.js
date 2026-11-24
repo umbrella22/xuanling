@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync as nodeChmodSync,
   existsSync as nodeExistsSync,
@@ -15,6 +16,40 @@ import { detectTarget } from "./targets.js";
 const require = createRequire(import.meta.url);
 // This file lives at <repo>/npm/packages/harness-bridge/lib/launcher.js.
 const launcherRoot = path.resolve(fileURLToPath(import.meta.url), "../../../../..");
+
+function platformBinary(target, read, resolvePackageJson) {
+  const manifestPath = resolvePackageJson(`${target.alias}/package.json`);
+  const manifest = JSON.parse(read(manifestPath, "utf8"));
+  const metadata = manifest.harnessBridgeBinary ?? manifest.xuanlingBinary;
+  if (metadata?.target !== target.rustTarget || typeof metadata.binary !== "string") return undefined;
+  const binaryPath = path.resolve(path.dirname(manifestPath), metadata.binary);
+  return { binaryPath, metadata };
+}
+
+/** Resolve and verify a binary from the installed platform package. */
+export function verifiedPlatformBinary({
+  target = detectTarget(),
+  readFileSync: read = nodeReadFileSync,
+  resolvePackageJson = (specifier) => require.resolve(specifier),
+} = {}) {
+  let platform;
+  try {
+    platform = platformBinary(target, read, resolvePackageJson);
+  } catch (error) {
+    throw new Error(`Cannot load the ${target.alias} platform package for --print-bin`, { cause: error });
+  }
+  if (!platform || !/^[a-f0-9]{64}$/.test(platform.metadata.sha256 ?? "")) {
+    throw new Error(`Invalid target or SHA-256 metadata in ${target.alias}`);
+  }
+  if (platform.metadata.binary !== target.binary) {
+    throw new Error(`Unexpected binary path in ${target.alias}`);
+  }
+  const digest = createHash("sha256").update(read(platform.binaryPath)).digest("hex");
+  if (digest !== platform.metadata.sha256) {
+    throw new Error(`Binary SHA-256 verification failed for ${target.alias}`);
+  }
+  return platform.binaryPath;
+}
 
 function findRepoRoot(start, exists) {
   let directory = path.resolve(start);
@@ -58,13 +93,8 @@ export function resolveBinary({
 
   // Published platform packages ship the binary with target metadata.
   try {
-    const packageJsonPath = resolvePackageJson(`${target.alias}/package.json`);
-    const packageJson = JSON.parse(read(packageJsonPath, "utf8"));
-    const metadata = packageJson.harnessBridgeBinary ?? packageJson.xuanlingBinary;
-    if (metadata?.target === target.rustTarget && typeof metadata?.binary === "string") {
-      const binaryPath = path.join(path.dirname(packageJsonPath), metadata.binary);
-      if (exists(binaryPath)) return binaryPath;
-    }
+    const platform = platformBinary(target, read, resolvePackageJson);
+    if (platform && exists(platform.binaryPath)) return platform.binaryPath;
   } catch {
     // No platform package is installed; continue with local and PATH lookup.
   }

@@ -9,6 +9,11 @@ Linux x64 (glibc 2.35+) and Windows x64. The launcher installs the matching
 platform package automatically. The bridge remains experimental; publishing
 these packages does not imply acceptance of every worker or controller host.
 
+The bridge binary in this checkout exposes contract version 2. Files and sessions
+are managed by the binary. A controller uses `harness_wait` for the current
+turn, `harness_continue` for a follow-up and `harness_finish` for settlement.
+Installed packages can be checked with `harness_health`.
+
 ## Usage
 
 ```sh
@@ -37,6 +42,11 @@ diagnostics on stderr (`HARNESS_BRIDGE_LOG`, default `warn`).
 If none exists the launcher fails with an actionable message instead of
 silently running a different binary.
 
+Run the installed launcher with `--print-bin` to obtain the absolute native
+path after SHA-256 verification against the installed platform package. Use a
+stable installation location when storing the path in an MCP host configuration.
+The lookup fails if the platform package or its checksum is unavailable.
+
 ## Scope
 
 The bridge runs one configured native worker and returns its final answer and
@@ -57,12 +67,12 @@ this npm release.
 ## Maintainer publishing
 
 `.github/workflows/harness-bridge-npm.yml` builds the four release packages on
-native runners. Tag pushes build artifacts without uploading to npm. The
-first upload uses npm's browser-authenticated CLI flow. For future releases,
-configure a GitHub Actions trusted publisher on **all four** npm packages:
+native runners. Release tag pushes request publication. Configure a GitHub
+Actions trusted publisher on **all four** npm packages for CI publication:
 owner `umbrella22`, repository `xuanling`, workflow `harness-bridge-npm.yml`,
-environment `npmjs`. Then dispatch that workflow at the release tag with
-`publish: true` to publish with provenance. Platform packages are uploaded
+environment `npmjs`. The initial upload can use npm's browser-authenticated CLI
+flow. To retry a release after configuring trusted publishing, dispatch the
+workflow at the same tag with `publish: true`. Platform packages are uploaded
 before the launcher, using the `platform-<target>` tags.
 
 ## License

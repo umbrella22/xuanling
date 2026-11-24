@@ -21,7 +21,7 @@ bridge is a sandbox or a complete security product. The contract source is
   profile, ZCode `--mode`) are configuration choices, not a bridge-enforced
   sandbox. The bridge does not proxy approvals.
 - The bridge is a local stdio MCP server. It opens no TCP listener, provides no
-  remote authentication layer and exposes exactly four tools. The controller
+  remote authentication layer and exposes exactly six tools. The controller
   host is responsible for deciding who may launch and talk to the bridge.
 
 ## Fixed argv, no PATH guessing
@@ -34,19 +34,24 @@ bridge is a sandbox or a complete security product. The contract source is
   startup. There is no fallback PATH search when a configured path is missing or
   invalid.
 - Task input reaches the worker as frozen bytes over stdin, except ZCode, whose
-  verified CLI contract passes the prompt as an explicit `--prompt` argument.
+  verified CLI contract passes the prompt as one `--prompt=<text>` argument.
 - The bridge injects no consumption budget (`--max-budget-usd` is absent) and no
   default task deadline.
 
 ## Environment allowlist
 
-The fixed Codex argv includes `--ephemeral` and the fixed Claude argv includes
-`--no-session-persistence`. An adapter without a verified native session
-suppression rejects with `NATIVE_SESSION_PERSISTENCE_UNSUPPORTED` before job
-acceptance and again during command planning. This currently prevents DSH
-and ZCode worker execution. Optional final Markdown does not enable native
-sessions. Authentication, product caches and task file writes are separate
-from this transcript policy; the bridge does not prohibit all worker IO.
+The adapter chooses a session policy before admission and checks it again during
+planning. Unknown version/configuration tuples that require temporary native
+storage yield `NATIVE_SESSION_PERSISTENCE_UNSUPPORTED`. Legacy single-turn
+Codex and Claude use native suppression flags. Verified native modes can use a
+private directory with job-local HOME, configuration, caches and temporary
+paths. The bridge passes explicitly allowed provider environment variables.
+Credential files in the user's home are outside the managed directory.
+
+The directory stays available between turns. Cleanup starts after the contained
+process tree stops and checks directory identity before removal. Normal cleanup
+requires both process and directory confirmation. `SIGKILL` or host failure can
+leave a directory on disk. An instance restart invalidates earlier jobs.
 
 The child environment is cleared and rebuilt from names, never from a captured
 environment map. Values are read at spawn time and only when they are valid
@@ -67,6 +72,10 @@ redact it from worker text.
 
 The bridge does not forward arbitrary environment variables, does not log
 environment values and does not include them in tool results.
+
+Probes for `doctor` and omitted CLI versions pass only the baseline environment
+to the configured executable. Doctor reports `env_allowlist` entries with
+presence flags. The probe returns the parsed version and discards stderr.
 
 ## No credential-file access
 
@@ -178,7 +187,7 @@ answer is never presented as complete.
   Worker-derived failure text passes through the redactor before settlement;
   validation and OS error text is bounded but not secret-scanned. The bridge
   does not return raw stdout/stderr, whole environment maps or process listings.
-- The four-tool surface is enforced by the CI boundary check
+- The six-tool surface is enforced by the CI boundary check
   (`scripts/harness-bridge/check-bridge-boundary.py`): no event/status/list tool,
   no process-log tool and no database/lease/event-file dependency in the bridge's
   normal dependency closure.

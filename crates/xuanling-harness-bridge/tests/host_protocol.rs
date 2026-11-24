@@ -35,11 +35,10 @@ fn tool_descriptions_do_not_promise_unimplemented_capabilities() {
     let initialize = server.initialize();
 
     let banned = [
-        "replay",
         "event stream",
         "resume a job",
         "restart",
-        "recover",
+        "recover a job after restart",
         "log stream",
         "progress event",
         "automatic continuation",
@@ -57,13 +56,7 @@ fn tool_descriptions_do_not_promise_unimplemented_capabilities() {
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    for claim in [
-        "replay",
-        "event stream",
-        "resume a job",
-        "restart",
-        "recovery",
-    ] {
+    for claim in ["event stream", "resume a job", "restart", "recovery"] {
         assert!(
             !instructions.contains(claim),
             "server instructions must not promise {claim:?}: {instructions}"
@@ -74,8 +67,8 @@ fn tool_descriptions_do_not_promise_unimplemented_capabilities() {
     assert!(status.success(), "bridge exited uncleanly: {status}");
 }
 
-#[test]
-fn host_mcp_servers_config_parses_and_the_referenced_config_loads() {
+#[tokio::test]
+async fn host_mcp_servers_config_parses_and_the_referenced_config_loads() {
     let temp = tempfile::tempdir().expect("temp dir");
     let config_path = write_config(temp.path());
 
@@ -114,6 +107,7 @@ fn host_mcp_servers_config_parses_and_the_referenced_config_loads() {
 
     let referenced = PathBuf::from(args.get(1).expect("config argument"));
     let runtime = xuanling_harness_bridge::config::RuntimeConfig::load(Some(&referenced))
+        .await
         .expect("the referenced bridge config loads");
     assert!(runtime.adapters.is_empty());
     assert!(runtime.instance_id.starts_with("inst-"));

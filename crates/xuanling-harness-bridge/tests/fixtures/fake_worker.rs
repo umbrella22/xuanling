@@ -9,8 +9,28 @@ use std::io::Write;
 use std::time::Duration;
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("exec") {
-        codex_failure();
+    match std::env::args().nth(1).as_deref() {
+        Some("exec") => codex_fixture(),
+        Some("--version") => {
+            assert!(std::env::var_os("BRIDGE_PROBE_TEST_SECRET").is_none());
+            println!("codex-cli 0.171.0");
+            return;
+        }
+        _ => {}
+    }
+    if let Some(prompt) =
+        std::env::args().find_map(|arg| arg.strip_prefix("--prompt=").map(str::to_owned))
+    {
+        let request: serde_json::Value =
+            serde_json::from_str(&prompt).expect("synthetic ZCode request");
+        if let Some(stderr) = request["stderr"].as_str() {
+            eprintln!("{stderr}");
+        }
+        emit(
+            &serde_json::json!({"sessionId": request["session_id"], "response": request["text"]})
+                .to_string(),
+        );
+        return;
     }
     let mut args = std::env::args().skip(1);
     let mut scenario = "success".to_string();
@@ -125,10 +145,46 @@ fn main() {
 }
 
 /// Exercise the production Codex adapter through MCP with synthetic messages.
-fn codex_failure() -> ! {
+fn codex_fixture() -> ! {
     let request: serde_json::Value =
         serde_json::from_reader(std::io::stdin()).expect("synthetic Codex request");
-    if matches!(request["scenario"].as_str(), Some("success" | "silent")) {
+    if request["scenario"] == "session" {
+        let args: Vec<_> = std::env::args().collect();
+        let root =
+            std::path::PathBuf::from(std::env::var_os("CODEX_HOME").expect("private Codex root"));
+        assert!(!args.iter().any(|arg| arg == "--ephemeral"));
+        std::fs::create_dir_all(&root).unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        let state = root.join("fixture-session");
+        let resumed = state.exists();
+        if resumed {
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair[0] == "resume" && pair[1] == id)
+            );
+            assert_eq!(std::fs::read_to_string(&state).unwrap(), id);
+        } else {
+            assert!(!args.iter().any(|arg| arg == "resume"));
+            std::fs::write(&state, id).unwrap();
+        }
+        if let Some(path) = request["scratch_marker"].as_str() {
+            std::fs::write(path, root.parent().unwrap().to_str().unwrap()).unwrap();
+        }
+        emit(&serde_json::json!({"type":"thread.started", "thread_id": id}).to_string());
+        if let Some(conflict) = request["conflicting_session_id"].as_str() {
+            emit(&serde_json::json!({"type":"thread.started", "thread_id": conflict}).to_string());
+            emit(&serde_json::json!({"type":"turn.failed", "error":{"message":format!("failed in conflicting session {conflict}")}}).to_string());
+            std::process::exit(1);
+        }
+        emit(&serde_json::json!({"type":"item.completed", "item":{"type":"agent_message", "text":request["text"]}}).to_string());
+        let turns = if resumed { 2 } else { 1 };
+        emit(&serde_json::json!({"type":"turn.completed", "usage":{"input_tokens":12*turns,"output_tokens":4*turns}}).to_string());
+        std::process::exit(0);
+    }
+    if matches!(
+        request["scenario"].as_str(),
+        Some("success" | "silent" | "activity")
+    ) {
         if !std::env::args().any(|arg| arg == "--ephemeral") {
             eprintln!("synthetic Codex refuses native session persistence");
             std::process::exit(2);
@@ -142,9 +198,19 @@ fn codex_failure() -> ! {
         emit(
             r#"{"type":"item.completed","item":{"type":"reasoning","text":"PROCESS-ONLY-MARKER"}}"#,
         );
+        if request["scenario"] == "activity" {
+            std::thread::sleep(Duration::from_secs(60));
+        }
         let text = request["text"].as_str().unwrap_or("OK");
         emit(&serde_json::json!({"type":"item.completed","item":{"type":"agent_message","text":text}}).to_string());
-        emit(r#"{"type":"turn.completed"}"#);
+        if request["report_usage"] == true {
+            emit(r#"{"type":"item.completed","item":{"type":"agent_message","text":" "}}"#);
+            emit(
+                r#"{"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":0,"output_tokens":4,"reasoning_output_tokens":2,"raw":"PROCESS-ONLY-MARKER"}}"#,
+            );
+        } else {
+            emit(r#"{"type":"turn.completed"}"#);
+        }
         std::process::exit(0);
     }
     if let Some(stderr) = request.get("stderr").and_then(serde_json::Value::as_str) {

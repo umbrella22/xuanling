@@ -1,18 +1,16 @@
 {
-  "contract_version": 1,
+  "contract_version": 2,
   "transport": "mcp_stdio",
   "notes": [
-    "This is the complete public tool surface: exactly four tools returned by tools/list, each answering with an ordinary MCP tool response.",
-    "There is no harness_events, harness_status, harness_list, worker report/ask/wait, reply/approve/continue or process-log tool.",
+    "This is the complete public tool surface: exactly six tools returned by tools/list, each answering with an ordinary MCP tool response.",
     "The harness_wait tool response is the result delivery channel. Ending the wait window or cancelling that tool call never stops the worker.",
     "Domain failures are returned as structured tool errors carrying {\"code\": <stable code>, \"message\": <safe text>}. Unknown tools and malformed arguments are MCP protocol errors.",
-    "A repo-wide check: tools.json lists exactly [harness_health, harness_submit, harness_wait, harness_cancel].",
     "UNKNOWN_TOOL is surfaced as a JSON-RPC -32602 protocol error (unknown tool), not as a structured tool error; malformed arguments and unknown fields use the same -32602 path."
   ],
   "tools": [
     {
       "name": "harness_health",
-      "description": "Return this instance_id, the configured adapter versions, declared capabilities and limits. Read-only: no credential probe and no worker spawn.",
+      "description": "Return the instance ID, configured workers, static submission and continuation eligibility and limits.",
       "annotations": {
         "read_only": true,
         "destructive": false,
@@ -29,10 +27,11 @@
       "response_fields": {
         "instance_id": "string; required by every harness_submit call and invalidated when the bridge process changes",
         "bridge_version": "string",
-        "contract_version": "integer; 1",
-        "adapters": "array of {id, configured, compatible, version?, minimum_version?, non_interactive, needs_input}",
+        "contract_version": "integer with value 2",
+        "adapters": "array of the four legacy slots {id, kind, configured, compatible, version?, minimum_version?, model?, non_interactive, needs_input, native_session_persistence_disabled, submittable, blocked_code?}",
         "limits": "object {max_active_jobs, max_retained_jobs, max_final_bytes, max_protocol_bytes, default_deadline_at: null, consumption_budget: null}",
-        "capabilities": "object {persistent_state: false, cross_instance_dedupe: false, restart_recovery: false, wait_cancel_keeps_job: true, optional_markdown_result: true, process_logs_exposed: false}"
+        "capabilities": "object {persistent_state: false, cross_instance_dedupe: false, restart_recovery: false, wait_cancel_keeps_job: true, optional_markdown_result: true, process_logs_exposed: false, continuable_sessions: true}",
+        "workers": "configured workers with static submission and continuation eligibility and native session policies"
       }
     },
     {
@@ -63,13 +62,7 @@
           "name": "adapter",
           "required": true,
           "type": "string",
-          "enum": [
-            "codex",
-            "claude",
-            "dsh",
-            "zcode"
-          ],
-          "description": "Configured worker adapter id."
+          "description": "Configured worker ID reported by harness_health."
         },
         {
           "name": "workspace_id",
@@ -102,6 +95,20 @@
           "type": "string",
           "format": "date-time",
           "description": "Explicit RFC3339 task deadline in the future. There is no default task deadline."
+        },
+        {
+          "name": "deadline_ms",
+          "required": false,
+          "type": "integer",
+          "minimum": 1,
+          "description": "Positive milliseconds from task acceptance. Mutually exclusive with deadline_at. Reusing a request_id with the same payload preserves the original deadline."
+        },
+        {
+          "name": "continuable",
+          "required": false,
+          "type": "boolean",
+          "default": false,
+          "description": "Suspend after a successful turn when the worker advertises continuable."
         }
       ],
       "input_schema": {
@@ -122,13 +129,7 @@
             "minLength": 1
           },
           "adapter": {
-            "type": "string",
-            "enum": [
-              "codex",
-              "claude",
-              "dsh",
-              "zcode"
-            ]
+            "type": "string"
           },
           "workspace_id": {
             "type": "string"
@@ -146,6 +147,14 @@
           "deadline_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "deadline_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "continuable": {
+            "type": "boolean",
+            "default": false
           }
         },
         "oneOf": [
@@ -159,19 +168,27 @@
               "task_file"
             ]
           }
-        ]
+        ],
+        "not": {
+          "required": [
+            "deadline_at",
+            "deadline_ms"
+          ]
+        }
       },
       "response_fields": {
         "job_id": "string; unique within the bridge instance",
         "instance_id": "string",
-        "status": "string; accepted, running or a terminal status",
+        "status": "string; current job status at receipt",
         "accepted": "boolean; always true on success",
-        "reused": "boolean; true when an identical request_id payload reused the existing job"
+        "reused": "boolean; true when an identical request_id payload reused the existing job",
+        "turn": "integer; accepted turn (1 for submit)",
+        "continuable": "boolean; true for a multi-turn job"
       }
     },
     {
       "name": "harness_wait",
-      "description": "Wait for a job's terminal result or for this call's wait window. A pending response is minimal. Ending or cancelling this call does not stop the worker.",
+      "description": "Read the current suspended turn or final result. A bounded wait can return pending. Ending the wait keeps the job.",
       "annotations": {
         "read_only": true,
         "destructive": false,
@@ -190,7 +207,7 @@
           "required": false,
           "type": "integer",
           "minimum": 0,
-          "description": "Wait window for this single tool call in milliseconds. Omit to wait until the worker reaches a terminal state. This is not a task timeout and expiry never stops the worker."
+          "description": "Wait window for this RPC in milliseconds. Omit to wait for a suspended turn or terminal result."
         }
       ],
       "input_schema": {
@@ -210,12 +227,158 @@
         }
       },
       "response_fields": {
-        "state": "string; pending or final",
+        "state": "string; pending, turn_ready, needs_input or final",
         "job_id": "string",
-        "status": "string; present when state is pending (accepted or running) and when state is final",
+        "status": "string; accepted, running, a suspended state or a terminal status",
         "elapsed_ms": "integer; present when state is pending; duration of this wait call only, not job age",
-        "result": "FinalResult (contracts/final-result.schema.json); present when state is final"
+        "result": "FinalResult (contracts/final-result.schema.json); present when state is final",
+        "job_elapsed_ms": "integer; optional pending metadata, milliseconds since the job entered running",
+        "last_activity_age_ms": "integer; optional pending metadata, milliseconds since the last observed worker output",
+        "protocol_events_seen": "integer; optional pending metadata, count of parsed native Codex event envelopes",
+        "turn": "integer; present for suspended results and pending multi-turn jobs",
+        "turn_result": "Current turn only. See final-result.schema.json#/$defs/turn_snapshot."
       }
+    },
+    {
+      "name": "harness_continue",
+      "description": "Accept a follow-up for a suspended job and return its turn receipt. Request IDs are scoped to this job.",
+      "annotations": {
+        "read_only": false,
+        "destructive": true,
+        "idempotent": true,
+        "open_world": true
+      },
+      "parameters": [
+        {
+          "name": "job_id",
+          "required": true,
+          "type": "string",
+          "description": "A suspended job in this instance."
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "type": "string",
+          "minLength": 1,
+          "description": "Caller-chosen request identity, scoped to this bridge instance. The same id with the same payload reuses the accepted job; a different payload fails with REQUEST_CONFLICT.",
+          "maxLength": 128
+        },
+        {
+          "name": "prompt",
+          "required": false,
+          "type": "string",
+          "description": "Task text. Exactly one of prompt or task_file must be supplied."
+        },
+        {
+          "name": "task_file",
+          "required": false,
+          "type": "string",
+          "description": "Task file resolved under the workspace root. Exactly one of prompt or task_file must be supplied."
+        },
+        {
+          "name": "deadline_at",
+          "required": false,
+          "type": "string",
+          "format": "date-time",
+          "description": "Explicit RFC3339 task deadline in the future. There is no default task deadline."
+        },
+        {
+          "name": "deadline_ms",
+          "required": false,
+          "type": "integer",
+          "minimum": 1,
+          "description": "Positive milliseconds from task acceptance. Mutually exclusive with deadline_at. Reusing a request_id with the same payload preserves the original deadline."
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "request_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "task_file": {
+            "type": "string"
+          },
+          "deadline_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadline_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "prompt"
+            ]
+          },
+          {
+            "required": [
+              "task_file"
+            ]
+          }
+        ],
+        "not": {
+          "required": [
+            "deadline_at",
+            "deadline_ms"
+          ]
+        }
+      },
+      "response_fields": {
+        "job_id": "string; unique within the bridge instance",
+        "instance_id": "string",
+        "status": "string; current job status at receipt",
+        "accepted": "boolean; always true on success",
+        "reused": "boolean; true on retry of the accepted input",
+        "turn": "integer; the accepted turn, including on replay",
+        "continuable": "boolean; true"
+      }
+    },
+    {
+      "name": "harness_finish",
+      "description": "Finish a turn_ready job. Repeated calls return the same completed result.",
+      "annotations": {
+        "read_only": false,
+        "destructive": true,
+        "idempotent": true,
+        "open_world": false
+      },
+      "parameters": [
+        {
+          "name": "job_id",
+          "required": true,
+          "type": "string",
+          "description": "job_id returned by harness_submit."
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        }
+      },
+      "response_fields": "FinalResult (contracts/final-result.schema.json)"
     },
     {
       "name": "harness_cancel",
@@ -255,7 +418,7 @@
   ],
   "error_codes": {
     "INVALID_REQUEST": "Malformed request or invalid parameter combination; rejected before any job is accepted or process spawned.",
-    "UNKNOWN_TOOL": "The requested tool name is not one of the four tools above.",
+    "UNKNOWN_TOOL": "The requested tool name is not one of the six tools above.",
     "INSTANCE_CHANGED": "instance_id does not belong to this bridge process (stale or previous instance); the request is not converted into a new job.",
     "REQUEST_CONFLICT": "request_id was already used with a different payload; the original job and frozen input are unchanged.",
     "BUSY": "The instance already has max_active_jobs active jobs; new submissions are refused, not queued, and existing jobs keep running.",
@@ -263,6 +426,7 @@
     "PATH_OUTSIDE_ROOT": "task_file resolves outside the configured workspace root after canonicalization.",
     "TASK_READ_FAILED": "task_file cannot be resolved, is not a regular file, is not UTF-8, or exceeds max_prompt_bytes.",
     "ADAPTER_UNAVAILABLE": "The requested adapter id is not configured in this bridge instance.",
+    "NATIVE_SESSION_PERSISTENCE_UNSUPPORTED": "The configured CLI version, mode or platform has no verified native session policy.",
     "INCOMPATIBLE_CLI": "The configured adapter version is below the adapter's supported minimum.",
     "AUTH_REQUIRED": "Native authentication, credential or provider-business failure (for example a 403 insufficient-balance result); no credential file is read and no retry is attempted.",
     "RATE_LIMIT": "Native provider rate-limit or 429 failure.",
@@ -273,6 +437,7 @@
     "CLEANUP_UNCONFIRMED": "Process-tree cleanup could not be confirmed; the active slot stays occupied and no false release is reported.",
     "JOB_NOT_FOUND": "job_id is unknown in this bridge instance.",
     "JOB_CONTEXT_LOST": "The job belongs to a different or ended bridge instance; the bridge does not recover or replay it.",
+    "INVALID_JOB_PHASE": "The requested transition does not apply to the current job phase.",
     "RESULT_TOO_LARGE": "The final answer or protocol frame exceeded the configured receive limit; reported as a delivery_error and output_complete=false.",
     "REPORT_WRITE_FAILED": "The optional final Markdown result could not be published; the worker result is unchanged and the worker is not re-run.",
     "SENSITIVE_PAYLOAD": "A result or error payload cannot be delivered safely after redaction.",

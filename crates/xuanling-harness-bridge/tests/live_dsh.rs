@@ -15,11 +15,11 @@ mod live_common;
 use xuanling_harness_bridge::config::{AdapterConfigs, DshConfig, RuntimeConfig};
 
 const GATE: &str = "HARNESS_BRIDGE_LIVE_DSH";
-const PROGRAM_ENV: &str = "HARNESS_BRIDGE_LIVE_DSH";
+const PROGRAM_ENV: &str = "HARNESS_BRIDGE_LIVE_DSH_PROGRAM";
 const VERSION_ENV: &str = "HARNESS_BRIDGE_LIVE_DSH_VERSION";
 const DEFAULT_PROGRAM: &str =
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
-const DEFAULT_VERSION: &str = "0.2.1";
+const DEFAULT_VERSION: &str = "0.2.2-rc.5";
 /// Name only. The value is never read or printed by the test.
 const PROVIDER_KEY: &str = "DEEPSEEK_API_KEY";
 
@@ -57,7 +57,7 @@ async fn dsh_live_success_returns_native_final_answer() {
     let adapters = AdapterConfigs {
         dsh: Some(DshConfig {
             program,
-            version,
+            version: Some(version),
             profile: "headless".to_string(),
         }),
         ..AdapterConfigs::default()

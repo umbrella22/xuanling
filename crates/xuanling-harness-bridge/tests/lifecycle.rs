@@ -133,6 +133,9 @@ async fn wait_window_does_not_stop_the_worker() {
         .await
         .expect("wait window readable");
     match first {
+        xuanling_harness_bridge::jobs::WaitOutcome::Turn { .. } => {
+            panic!("single-turn job suspended unexpectedly")
+        }
         xuanling_harness_bridge::jobs::WaitOutcome::Pending { status, .. } => {
             assert!(
                 matches!(status, "accepted" | "running"),
@@ -367,4 +370,295 @@ async fn normal_completion_releases_the_active_slot() {
         .expect("the freed slot accepts a new job");
     assert!(!next.reused);
     assert_eq!(registry.active_jobs(), 1);
+}
+
+#[tokio::test]
+async fn relative_deadline_is_explicit_and_retries_do_not_reset_it() {
+    use xuanling_harness_bridge::error::ErrorCode;
+
+    let temp = tempfile::tempdir().unwrap();
+    let registry = Arc::new(Registry::new(Arc::new(config(temp.path(), None, 1))));
+    let mut request = input(
+        registry.instance_id(),
+        "relative",
+        &silent(60000, "late"),
+        false,
+    );
+    request.deadline_ms = Some(0);
+    assert_eq!(
+        registry.submit(request.clone()).err().unwrap().code,
+        ErrorCode::InvalidRequest
+    );
+    request.deadline_ms = Some(100);
+    request.deadline_at = Some(deadline_in(30));
+    assert_eq!(
+        registry.submit(request.clone()).err().unwrap().code,
+        ErrorCode::InvalidRequest
+    );
+    request.deadline_at = None;
+    let result = run_one(registry.clone(), request.clone()).await;
+    assert_eq!(result.status, TerminalStatus::TimedOut);
+    assert!(result.cleanup.confirmed);
+    let retry = registry.submit(request.clone()).unwrap();
+    assert!(retry.reused);
+    assert_eq!(retry.job.id, result.job_id);
+    request.deadline_ms = Some(200);
+    assert_eq!(
+        registry.submit(request).err().unwrap().code,
+        ErrorCode::RequestConflict
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod topology_a {
+    use super::*;
+    use serde_json::json;
+    use xuanling_harness_bridge::config::RuntimeConfig;
+    use xuanling_harness_bridge::error::ErrorCode;
+    use xuanling_harness_bridge::jobs::{ContinueInput, WaitOutcome};
+
+    fn runtime(root: &Path) -> Arc<Registry> {
+        let config = serde_json::from_value(json!({
+            "workspaces": {"test": root},
+            "results_dir": root,
+            "max_active_jobs": 1,
+            "workers": {"worker": {"kind":"codex", "program":support::fake_worker(),
+                "version":"0.171.0", "ignore_user_config":true}}
+        }))
+        .unwrap();
+        Arc::new(Registry::new(Arc::new(
+            RuntimeConfig::from_config(config).unwrap(),
+        )))
+    }
+
+    fn spawn(registry: Arc<Registry>, job: Arc<Job>) -> tokio::task::JoinHandle<()> {
+        let adapter = registry.config.adapter("worker").unwrap();
+        let redactor = registry.config.redactor.clone();
+        tokio::spawn(supervisor::run(registry, job, adapter, redactor))
+    }
+
+    async fn suspend(registry: &Arc<Registry>, root: &Path) -> (Arc<Job>, std::path::PathBuf) {
+        let marker = root.join("scratch-marker");
+        let accepted = registry
+            .submit_mode(
+                SubmitInput {
+                    instance_id: registry.instance_id().to_owned(),
+                    request_id: "initial".to_owned(),
+                    adapter: "worker".to_owned(),
+                    workspace_id: "test".to_owned(),
+                    prompt: Some(
+                        json!({"scenario":"session","scratch_marker":marker,"text":"FIRST"})
+                            .to_string(),
+                    ),
+                    task_file: None,
+                    save_result: true,
+                    deadline_at: None,
+                    deadline_ms: None,
+                },
+                true,
+            )
+            .unwrap();
+        let job = accepted.job;
+        spawn(registry.clone(), job.clone()).await.unwrap();
+        assert!(matches!(
+            registry.wait(&job.id, Some(0)).await.unwrap(),
+            WaitOutcome::Turn {
+                needs_input: false,
+                ..
+            }
+        ));
+        assert_eq!(registry.active_jobs(), 0);
+        let scratch = std::path::PathBuf::from(std::fs::read_to_string(marker).unwrap());
+        assert!(scratch.is_dir());
+        (job, scratch)
+    }
+
+    fn followup(id: &str, text: &str) -> ContinueInput {
+        ContinueInput {
+            job_id: id.to_owned(),
+            request_id: "follow-up".to_owned(),
+            prompt: Some(json!({"scenario":"session","text":text}).to_string()),
+            task_file: None,
+            deadline_at: None,
+            deadline_ms: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn topology_a_invalid_followup_deadline_keeps_turn_resumable() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = runtime(root.path());
+        let (job, scratch) = suspend(&registry, root.path()).await;
+        let resume_marker = root.path().join("resume-marker");
+        let mut next = followup(&job.id, "SECOND");
+        next.prompt = Some(
+            json!({"scenario":"session","scratch_marker":resume_marker,"text":"SECOND"})
+                .to_string(),
+        );
+        next.deadline_at = Some("2000-01-01T00:00:00Z".to_owned());
+        assert_eq!(
+            registry.continue_job(next).unwrap_err().code,
+            ErrorCode::InvalidRequest
+        );
+        assert!(!resume_marker.exists());
+        assert!(scratch.exists());
+        assert_eq!(registry.active_jobs(), 0);
+        assert!(matches!(
+            registry.wait(&job.id, Some(0)).await.unwrap(),
+            WaitOutcome::Turn { .. }
+        ));
+
+        let next = registry.continue_job(followup(&job.id, "SECOND")).unwrap();
+        assert_eq!(next.turn, 2);
+        assert!(!next.reused);
+        assert_eq!(registry.active_jobs(), 1);
+        spawn(registry.clone(), next.job).await.unwrap();
+        let result = registry.finish(&job.id).await.unwrap();
+        assert_eq!(result.status, TerminalStatus::Completed);
+        assert_eq!(result.worker_final_output.as_deref(), Some("SECOND"));
+        assert!(result.cleanup.confirmed);
+        assert!(!scratch.exists());
+        assert_eq!(registry.active_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn busy_preserves_suspension_and_does_not_consume_request_id() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = runtime(root.path());
+        let (job, scratch) = suspend(&registry, root.path()).await;
+        let active = registry
+            .submit(SubmitInput {
+                instance_id: registry.instance_id().to_owned(),
+                request_id: "review".to_owned(),
+                adapter: "worker".to_owned(),
+                workspace_id: "test".to_owned(),
+                prompt: Some("success".to_owned()),
+                task_file: None,
+                save_result: false,
+                deadline_at: None,
+                deadline_ms: None,
+            })
+            .unwrap();
+        assert_eq!(
+            registry
+                .continue_job(followup(&job.id, "SECOND"))
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        assert!(matches!(
+            registry.wait(&job.id, Some(0)).await.unwrap(),
+            WaitOutcome::Turn { .. }
+        ));
+        spawn(registry.clone(), active.job).await.unwrap();
+        let accepted = registry.continue_job(followup(&job.id, "SECOND")).unwrap();
+        assert_eq!(accepted.turn, 2);
+        assert!(!accepted.reused);
+        assert_eq!(
+            registry.finish(&job.id).await.unwrap_err().code,
+            ErrorCode::InvalidJobPhase
+        );
+        let replay = registry.continue_job(followup(&job.id, "SECOND")).unwrap();
+        assert!(replay.reused);
+        assert_eq!(replay.turn, 2);
+        assert_eq!(
+            registry
+                .continue_job(followup(&job.id, "DIFFERENT"))
+                .unwrap_err()
+                .code,
+            ErrorCode::RequestConflict
+        );
+        spawn(registry.clone(), accepted.job).await.unwrap();
+        let result = registry.finish(&job.id).await.unwrap();
+        assert_eq!(result.status, TerminalStatus::Completed);
+        assert_eq!(result.usage.unwrap().input_tokens, Some(24));
+        assert!(!scratch.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_finish_continue_and_cancel_settle_once() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = runtime(root.path());
+        let (job, scratch) = suspend(&registry, root.path()).await;
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let finish = tokio::spawn({
+            let (registry, barrier, id) = (registry.clone(), barrier.clone(), job.id.clone());
+            async move {
+                barrier.wait().await;
+                registry.finish(&id).await
+            }
+        });
+        let resume = tokio::spawn({
+            let (registry, barrier, id) = (registry.clone(), barrier.clone(), job.id.clone());
+            async move {
+                barrier.wait().await;
+                registry.continue_job(followup(&id, "SECOND"))
+            }
+        });
+        let cancel = tokio::spawn({
+            let (registry, barrier, id) = (registry.clone(), barrier.clone(), job.id.clone());
+            async move {
+                barrier.wait().await;
+                registry.cancel(&id).await
+            }
+        });
+        let resumed = resume.await.unwrap();
+        let finished = finish.await.unwrap();
+        if let Ok(accepted) = &resumed {
+            // Race the transitions, then let the accepted turn settle only
+            // after the cancel request has reached it.
+            tokio::time::timeout(WAIT_LIMIT, accepted.job.cancel.cancelled())
+                .await
+                .unwrap();
+            spawn(registry.clone(), accepted.job.clone()).await.unwrap();
+        }
+        let cancelled = cancel.await.unwrap().unwrap();
+        if resumed.is_ok() {
+            assert_eq!(cancelled.status, TerminalStatus::Cancelled);
+            assert_eq!(finished.unwrap_err().code, ErrorCode::InvalidJobPhase);
+        } else {
+            assert_eq!(resumed.unwrap_err().code, ErrorCode::InvalidJobPhase);
+            if let Ok(finished) = finished {
+                assert_eq!(cancelled.status, TerminalStatus::Completed);
+                assert_eq!(finished.report_path, cancelled.report_path);
+            } else {
+                assert_eq!(cancelled.status, TerminalStatus::Cancelled);
+            }
+        }
+        assert!(cancelled.cleanup.confirmed);
+        assert!(!scratch.exists());
+        assert_eq!(registry.active_jobs(), 0);
+        assert_eq!(
+            std::fs::read_dir(root.path())
+                .unwrap()
+                .filter(|e| e
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "md"))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn suspended_shutdown_cleans_and_restart_reports_context_loss() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = runtime(root.path());
+        let (job, scratch) = suspend(&registry, root.path()).await;
+        registry.shutdown().await;
+        assert!(!scratch.exists());
+        let terminal = final_result(registry.wait(&job.id, Some(0)).await.unwrap());
+        assert_eq!(terminal.status, TerminalStatus::Interrupted);
+        assert!(terminal.cleanup.confirmed);
+        assert_eq!(
+            runtime(root.path())
+                .wait(&job.id, Some(0))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::JobContextLost
+        );
+    }
 }

@@ -1,17 +1,24 @@
 {
-  "contract_version": 1,
+  "contract_version": 2,
   "transport": {
     "type": "mcp_stdio",
     "direction": "controller_host_to_bridge",
     "server_binary": "harness-bridge",
-    "server_tools": ["harness_health", "harness_submit", "harness_wait", "harness_cancel"],
+    "server_tools": [
+      "harness_health",
+      "harness_submit",
+      "harness_wait",
+      "harness_continue",
+      "harness_finish",
+      "harness_cancel"
+    ],
     "announced_protocol_version": "2025-11-25",
     "reference_spec": "https://modelcontextprotocol.io/specification/2025-06-18/server/tools",
     "result_delivery": "ordinary MCP tool response"
   },
   "wait_semantics": {
     "call": "harness_wait(job_id, wait_ms?)",
-    "long_call": "When the host permits a long-running tool call, the call may stay open until the worker reaches a terminal state; the final result is delivered in that response.",
+    "long_call": "If supported by the host, the call can stay open until a suspended turn or a terminal result.",
     "short_window": "wait_ms bounds only this one RPC. Expiry returns a minimal pending response; the job, its frozen input and its eventual result remain available, and the controller calls harness_wait again.",
     "wait_cancel": "Cancelling this tool call removes only this waiter. The worker keeps running and its final result is not discarded.",
     "wait_end_does_not_stop_worker": true,
@@ -21,19 +28,21 @@
     "host_wakeup_reason": "A generic MCP tool response does not demonstrate that the host can wake the model after the call ends. No notification-based completion, background wake-up or notification replay is promised.",
     "completion_notification": false,
     "notification_replay": false,
-    "durable_job_recovery": false
+    "durable_job_recovery": false,
+    "suspended": "turn_ready or needs_input returns the current turn immediately and has already released the active slot."
   },
-  "w3_journey_requirement": "Each controller host must use a temporary independent profile, call harness_health for instance_id, submit one non-sensitive task, and obtain the worker's final answer through harness_wait. Each journey also covers one wait-window end or wait cancellation followed by another wait proving the same job still runs, and one optional Markdown result. A host that can only mount the bridge by changing the user's active profile is recorded as blocked.",
+  "w3_journey_requirement": "Use an independent signed-in MCP host profile with its provider. Discover the tools, submit, wait, continue and finish a non-sensitive task. Cover a bounded wait and a permitted Markdown report.",
   "hosts": [
     {
       "id": "codex",
       "name": "Codex",
       "role": "controller",
       "worker_adapter": "codex",
+      "notes": "Codex CLI 0.171.0 on macOS arm64 completed the MCP continuation and cross-review journey with loopback providers.",
       "journey": {
         "verified": false,
         "status": "not_run",
-        "reason": "W3 requires an independent host profile; not executed in this environment"
+        "reason": "No signed-in host journey with its provider is recorded"
       }
     },
     {
@@ -44,7 +53,7 @@
       "journey": {
         "verified": false,
         "status": "not_run",
-        "reason": "W3 requires an independent host profile; not executed in this environment"
+        "reason": "No signed-in host journey with its provider is recorded"
       }
     },
     {
@@ -55,7 +64,7 @@
       "journey": {
         "verified": false,
         "status": "not_run",
-        "reason": "W3 requires an independent host profile; not executed in this environment"
+        "reason": "No signed-in host journey with its provider is recorded"
       }
     },
     {
@@ -66,7 +75,7 @@
       "journey": {
         "verified": false,
         "status": "not_run",
-        "reason": "W3 requires an independent host profile; not executed in this environment"
+        "reason": "No signed-in host journey with its provider is recorded"
       }
     },
     {
@@ -78,7 +87,19 @@
       "journey": {
         "verified": false,
         "status": "not_run",
-        "reason": "W3 requires an independent host profile; not executed in this environment"
+        "reason": "No signed-in host journey with its provider is recorded"
+      }
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "role": "controller",
+      "worker_adapter": null,
+      "notes": "Controller via standard MCP stdio. An independent signed-in profile is required for the live model journey.",
+      "journey": {
+        "verified": false,
+        "status": "not_run",
+        "reason": "No signed-in host journey with its provider is recorded"
       }
     }
   ]

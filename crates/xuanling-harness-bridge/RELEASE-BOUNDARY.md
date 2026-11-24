@@ -17,23 +17,23 @@ full native acceptance gates. Those gates retain their own evidence status.
 | Capability | Status |
 | --- | --- |
 | Daemon, background service or Web UI | Not implemented; not planned here |
-| SQLite, WAL, checkpointing or any runtime database | Not implemented and forbidden by the boundary guard |
+| Bridge-owned SQLite, WAL, checkpointing or runtime database | Forbidden by the boundary guard. Verified native CLI modes can own temporary files in a private Job directory. |
 | JSON/event-file/periodic-progress task store | Not implemented; in-memory state only |
 | Notification replay or background model wake-up | Not implemented; MCP tool responses are the delivery channel |
 | Automatic continuation, retry or re-dispatch | Not implemented; the controller decides |
 | Global scheduler, cross-instance queue or cross-instance coordination | Not implemented; limits and deduplication are per bridge process |
 | User-data migration, schema migration, backup/restore | Not applicable; no product data or runtime store exists |
-| Approval proxying, interactive steering or worker message queue | Not implemented; a worker that needs input yields `NEEDS_INPUT` (when recognized) or a native failure |
-| Process logs, raw stdout/stderr, thinking text or tool-call timeline | Not returned and not persisted |
+| Approval proxying, interactive steering or worker message queue | The native CLI controls approvals. A recognized native approval block yields terminal `NEEDS_INPUT`. An answerable DSH question can suspend between turns. |
+| Process logs, raw stdout/stderr, thinking text or tool-call timeline | Excluded from controller results and terminal reports. Native temporary logging is scoped to the Job in isolated modes. |
 | Platform publisher signing, installers or marketplace entry | Not provided by this npm distribution |
 
 ## What the bridge returns
 
-The bridge returns the worker's **final answer and status only**: a typed
-`FinalResult` containing the native terminal status, the bounded (and possibly
-redacted) final answer, output-completeness and delivery diagnostics, exit code,
-cleanup evidence and an optional Markdown report path. It also returns minimal
-control metadata needed to submit, wait and cancel a job.
+The bridge returns a bounded current turn while the job is suspended and a
+`FinalResult` at settlement. The latter carries the native terminal status,
+selected output, delivery diagnostics, exit code, process and applicable
+directory cleanup, and an optional Markdown report path. Worker activity and
+available usage are numeric. Native session IDs stay in the instance.
 
 It does not evaluate the answer, verify claims such as "tests passed", decide
 that work is accepted, or derive the next task. `completed` means the worker's
@@ -44,7 +44,7 @@ acceptance.
 
 - The crate and npm versions follow the workspace version. The bridge is
   experimental; pin an exact version when configuring a controller.
-- The controller-facing contract is the four-tool MCP surface described in
+- The controller-facing contract is the six-tool MCP surface (contract version 2) described in
   [`README.md`](README.md). There is no compatibility guarantee for the retired
   pre-plan five/ten-tool surface, any SQLite schema or any old bridge file.
 - The optional Markdown result carries `format_version: 1` in its header. That

@@ -6,7 +6,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -27,6 +27,7 @@ pub struct SubmitInput {
     pub task_file: Option<String>,
     pub save_result: bool,
     pub deadline_at: Option<String>,
+    pub deadline_ms: Option<u64>,
 }
 
 /// The single task input selected by a submit request.
@@ -61,6 +62,7 @@ pub struct FrozenTask {
     pub task_file: Option<String>,
     pub save_result: bool,
     pub deadline_at: Option<OffsetDateTime>,
+    pub relative_timeout: Option<Duration>,
     pub payload_fingerprint: String,
 }
 
@@ -83,6 +85,7 @@ pub fn payload_fingerprint(config: &RuntimeConfig, input: &SubmitInput) -> Strin
         task_file: Option<&'a str>,
         save_result: bool,
         deadline_at: Option<String>,
+        deadline_ms: Option<u64>,
         config_revision: &'a str,
     }
 
@@ -93,6 +96,7 @@ pub fn payload_fingerprint(config: &RuntimeConfig, input: &SubmitInput) -> Strin
         task_file: input.task_file.as_deref(),
         save_result: input.save_result,
         deadline_at: input.deadline_at.clone(),
+        deadline_ms: input.deadline_ms,
         config_revision: &config.revision,
     };
     let bytes = serde_json::to_vec(&payload).expect("fingerprint payload serializes");
@@ -109,6 +113,19 @@ pub fn freeze(config: &RuntimeConfig, input: SubmitInput) -> Result<FrozenTask, 
         .to_path_buf();
 
     let source = input.source()?;
+
+    let relative_ms = match (input.deadline_at.as_ref(), input.deadline_ms) {
+        (Some(_), Some(_)) => {
+            return Err(BridgeError::invalid_request(
+                "deadline_at and deadline_ms are mutually exclusive",
+            ));
+        }
+        (None, Some(0)) => {
+            return Err(BridgeError::invalid_request("deadline_ms must be positive"));
+        }
+        (None, Some(ms)) => Some(ms),
+        (_, None) => None,
+    };
 
     let deadline_at = match &input.deadline_at {
         Some(text) => {
@@ -152,7 +169,6 @@ pub fn freeze(config: &RuntimeConfig, input: SubmitInput) -> Result<FrozenTask, 
 
     let payload_fingerprint = payload_fingerprint(config, &input);
     let input_sha256 = hex(&Sha256::digest(prompt.as_bytes()));
-
     Ok(FrozenTask {
         adapter: input.adapter,
         workspace_id: input.workspace_id,
@@ -162,6 +178,7 @@ pub fn freeze(config: &RuntimeConfig, input: SubmitInput) -> Result<FrozenTask, 
         task_file,
         save_result: input.save_result,
         deadline_at,
+        relative_timeout: relative_ms.map(Duration::from_millis),
         payload_fingerprint,
     })
 }

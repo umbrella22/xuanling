@@ -43,7 +43,8 @@ pub struct ClaudeAdapter {
 impl ClaudeAdapter {
     pub fn new(config: &ClaudeConfig) -> Result<Self, BridgeError> {
         require_absolute_file(&config.program, "claude program")?;
-        let compatible = ensure_supported(&config.version, MINIMUM_VERSION)?;
+        let version = super::resolved_version(config.version.as_deref())?;
+        let compatible = ensure_supported(version, MINIMUM_VERSION)?;
         if !PERMISSION_MODES.contains(&config.permission_mode.as_str()) {
             return Err(BridgeError::config(format!(
                 "claude permission_mode must be one of {PERMISSION_MODES:?} (bypassPermissions is refused)"
@@ -51,7 +52,7 @@ impl ClaudeAdapter {
         }
         Ok(Self {
             program: config.program.clone(),
-            version: config.version.clone(),
+            version: version.to_string(),
             compatible,
             permission_mode: config.permission_mode.clone(),
             allowed_tools: config.allowed_tools.clone(),
@@ -83,6 +84,10 @@ impl Adapter for ClaudeAdapter {
             non_interactive: true,
             needs_input: true,
         }
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.model.as_deref()
     }
 
     fn plan(&self, task: &FrozenTask) -> Result<CommandPlan, BridgeError> {
@@ -203,12 +208,14 @@ impl Collector for ClaudeCollector {
                 let (message, changed) = bound_diagnostic(&message, &limits, redactor);
                 redacted |= changed;
                 return Collected {
+                    continuation: None,
                     outcome: RunOutcome::Failed { code, message },
                     final_text: None,
                     output_complete: false,
                     diagnostic,
                     protocol_incomplete: false,
                     redacted,
+                    usage: None,
                 };
             }
             return Collected::stream_incomplete("claude output is not a result object")
@@ -229,6 +236,7 @@ impl Collector for ClaudeCollector {
             append_diagnostic(&mut message, diagnostic.as_deref(), " | ");
             if denials > 0 && result.as_deref().is_none_or(str::is_empty) {
                 return Collected {
+                    continuation: None,
                     outcome: RunOutcome::NeedsInput {
                         message: format!("claude denied {denials} permission prompt(s)"),
                     },
@@ -237,29 +245,34 @@ impl Collector for ClaudeCollector {
                     diagnostic,
                     protocol_incomplete: false,
                     redacted,
+                    usage: None,
                 };
             }
             let code = classify_failure_with_hint(&message, stderr_hint);
             let (message, changed) = bound_diagnostic(&message, &limits, redactor);
             redacted |= changed;
             return Collected {
+                continuation: None,
                 outcome: RunOutcome::Failed { code, message },
                 final_text: None,
                 output_complete: false,
                 diagnostic,
                 protocol_incomplete: false,
                 redacted,
+                usage: None,
             };
         }
 
         match result {
             Some(text) if !text.trim().is_empty() => Collected {
+                continuation: None,
                 outcome: RunOutcome::Completed,
                 final_text: Some(text),
                 output_complete: true,
                 diagnostic,
                 protocol_incomplete: false,
                 redacted,
+                usage: None,
             },
             _ => Collected::stream_incomplete("claude success result has no final text")
                 .with_diagnostic(diagnostic)
@@ -324,7 +337,7 @@ mod tests {
         std::fs::write(&program, b"#!/bin/sh\n").expect("write program");
         let config = ClaudeConfig {
             program,
-            version: "2.1.311".to_string(),
+            version: Some("2.1.311".to_string()),
             permission_mode: "bypassPermissions".to_string(),
             allowed_tools: Vec::new(),
             model: None,

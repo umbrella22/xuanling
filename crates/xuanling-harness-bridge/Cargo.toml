@@ -23,6 +23,7 @@ same-file = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tempfile = "3"
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-util = "0.7"
@@ -33,9 +34,6 @@ xuanling-toolkit = { path = "../xuanling-toolkit" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-
-[dev-dependencies]
-tempfile = "3"
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }

@@ -277,14 +277,17 @@ export class HarnessRuntime {
       const health = await connection.call("harness_health", {});
       const adapter = health.adapters?.find((row) => row.id === identity.adapter);
       if (
-        health.contract_version !== 1 ||
+        ![1, 2].includes(health.contract_version) ||
         typeof health.instance_id !== "string" ||
         !adapter?.configured ||
         !adapter.compatible
       )
         fail("ADAPTER_UNAVAILABLE");
-      if (!adapter.native_session_persistence_disabled)
-        fail("NATIVE_SESSION_PERSISTENCE_UNSUPPORTED");
+      const allowedSession = health.contract_version === 1
+        ? adapter.native_session_persistence_disabled === true
+        : adapter.submittable === true &&
+          ["disabled", "isolated_temporary"].includes(adapter.session_policy);
+      if (!allowedSession) fail("NATIVE_SESSION_PERSISTENCE_UNSUPPORTED");
       identity.instance_id = health.instance_id;
       if (signal.aborted || this.#disposed || closing) fail("ABORTED");
       // Do not abort this RPC: if cancellation races acceptance, retain the

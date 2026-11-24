@@ -3,33 +3,34 @@
 //! Verified invocation: `dsh --profile headless --json -` with the task on
 //! stdin. The JSON projection writes `session`, `status`, `text`/`thinking`,
 //! `tool_call`/`tool_result`, `final`, and run-level `error` events.
-//! Execution is blocked until native session suppression is verified. The
-//! collector below continues to decode historical and synthetic fixtures.
+//! The supported headless version runs from a private DSH home and patch.
 //!
 //! According to the installed headless runner, a failed turn still ends with a
 //! `final` event (often empty) and exit code 1; the `turn_end` reason is the
 //! authoritative signal. Success therefore requires exit 0, a `completed`
 //! turn_end reason, a non-empty final text and no run-level error event.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
 use crate::adapters::{
-    Adapter, AdapterCapabilities, CommandPlan, ensure_supported, require_absolute_file,
+    Adapter, AdapterCapabilities, CommandPlan, NativeSessionPolicy, TurnContext, ensure_supported,
+    private_worker_env, require_absolute_file, require_session_policy, worker_path,
 };
 use crate::collector::{
-    Collected, Collector, Limits, LineFramer, RunOutcome, TailBuffer, append_diagnostic,
-    bound_diagnostic, classify_failure_with_hint,
+    Collected, Collector, Continuation, Limits, LineFramer, NativeUsage, RunOutcome, TailBuffer,
+    append_diagnostic, bound_diagnostic, classify_failure_with_hint,
 };
 use crate::config::DshConfig;
 use crate::error::{BridgeError, ErrorCode};
 use crate::redact::Redactor;
+use crate::session::NativeSessionId;
 use crate::task::FrozenTask;
 
 const MINIMUM_VERSION: (u64, u64, u64) = (0, 2, 0);
 const NON_INTERACTIVE_PROFILE: &str = "headless";
+const ISOLATED_VERSION: &str = "0.2.2-rc.5";
 
 struct TurnEnd {
     kind: String,
@@ -47,7 +48,8 @@ pub struct DshAdapter {
 impl DshAdapter {
     pub fn new(config: &DshConfig) -> Result<Self, BridgeError> {
         require_absolute_file(&config.program, "dsh program")?;
-        let compatible = ensure_supported(&config.version, MINIMUM_VERSION)?;
+        let version = super::resolved_version(config.version.as_deref())?;
+        let compatible = ensure_supported(version, MINIMUM_VERSION)?;
         if config.profile != NON_INTERACTIVE_PROFILE {
             return Err(BridgeError::config(format!(
                 "dsh profile must be {NON_INTERACTIVE_PROFILE} for non-interactive execution"
@@ -55,7 +57,7 @@ impl DshAdapter {
         }
         Ok(Self {
             program: config.program.clone(),
-            version: config.version.clone(),
+            version: version.to_string(),
             compatible,
         })
     }
@@ -80,52 +82,145 @@ impl Adapter for DshAdapter {
 
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities {
-            native_session_persistence_disabled: false,
+            native_session_persistence_disabled: self.session_policy(false)
+                == NativeSessionPolicy::Disabled,
             non_interactive: true,
             needs_input: true,
         }
     }
 
+    fn has_continuation_entry(&self) -> bool {
+        true
+    }
+
+    fn session_policy(&self, continuable: bool) -> NativeSessionPolicy {
+        match (
+            super::VERIFIED_ISOLATION_TARGET,
+            self.version.as_str(),
+            continuable,
+        ) {
+            (true, ISOLATED_VERSION, true) => NativeSessionPolicy::IsolatedTemporary,
+            (true, ISOLATED_VERSION, false) => NativeSessionPolicy::Disabled,
+            _ => NativeSessionPolicy::Unsupported,
+        }
+    }
+
+    fn needs_scratch(&self, _continuable: bool) -> bool {
+        // Even with transcript persistence disabled, DSH bootstraps its profile
+        // and may unpack a native addon into its temp directory.
+        true
+    }
+
     fn plan(&self, task: &FrozenTask) -> Result<CommandPlan, BridgeError> {
-        super::require_no_native_sessions(self)?;
+        self.plan_turn(
+            task,
+            &TurnContext {
+                continuable: false,
+                resume_id: None,
+                scratch_dir: None,
+            },
+        )
+    }
+
+    fn plan_turn(
+        &self,
+        task: &FrozenTask,
+        turn: &TurnContext<'_>,
+    ) -> Result<CommandPlan, BridgeError> {
+        require_session_policy(self, turn.continuable)?;
+        let scratch = turn.scratch()?;
+        let mut env = private_worker_env(scratch)?;
+        env.insert(
+            "DSH_HOME".to_owned(),
+            worker_path(&scratch.join("dsh-home"))?,
+        );
+        let patch_path = scratch.join("dsh-patch.yml");
+        let patch = if turn.continuable {
+            // A JSON string literal is also a YAML double-quoted scalar.
+            let root = serde_json::to_string(&worker_path(&scratch.join("dsh-sessions"))?)
+                .map_err(|_| BridgeError::internal("could not encode DSH session root"))?;
+            format!("- id: session-persistence-jsonl\n  config:\n    root: {root}\n")
+        } else {
+            concat!(
+                "- id: session-persistence-jsonl\n  disabled: true\n",
+                "- id: session-query-sqlite\n  disabled: true\n",
+                "- id: session-projection-cache\n  disabled: true\n",
+            )
+            .to_owned()
+        };
+        write_patch(scratch, &patch_path, patch.as_bytes())?;
+        let mut args = vec![
+            "--profile".to_owned(),
+            NON_INTERACTIVE_PROFILE.to_owned(),
+            "--patch".to_owned(),
+            worker_path(&patch_path)?,
+        ];
+        if let Some(id) = turn.resume_id {
+            args.extend(["--session-id".to_owned(), id.as_str().to_owned()]);
+        }
+        args.extend(["--json".to_owned(), "-".to_owned()]);
         Ok(CommandPlan {
             program: self.program.clone(),
-            args: vec![
-                "--profile".to_string(),
-                NON_INTERACTIVE_PROFILE.to_string(),
-                "--json".to_string(),
-                "-".to_string(),
-            ],
+            args,
             stdin: task.prompt.as_bytes().to_vec(),
             cwd: task.workspace_root.clone(),
-            env: BTreeMap::new(),
+            env,
         })
     }
 
     fn collector(&self, limits: Limits) -> Box<dyn Collector> {
         Box::new(DshCollector::new(limits))
     }
+
+    fn collector_for_turn(&self, limits: Limits, continuable: bool) -> Box<dyn Collector> {
+        let mut collector = DshCollector::new(limits);
+        collector.answerable_questions = continuable;
+        Box::new(collector)
+    }
+}
+
+fn write_patch(
+    scratch: &std::path::Path,
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> Result<(), BridgeError> {
+    use std::io::Write;
+    let error = |_| BridgeError::new(ErrorCode::SpawnFailed, "could not write private DSH patch");
+    let mut patch = tempfile::NamedTempFile::new_in(scratch).map_err(error)?;
+    patch.write_all(bytes).map_err(error)?;
+    patch
+        .persist(path)
+        .map_err(|failure| error(failure.error))?;
+    Ok(())
 }
 
 pub struct DshCollector {
     limits: Limits,
+    answerable_questions: bool,
     framer: LineFramer,
+    events: DshEvents,
+    stderr: TailBuffer,
+}
+
+#[derive(Default)]
+struct DshEvents {
     turn_end: Option<TurnEnd>,
     final_text: Option<String>,
     error_event: Option<String>,
     invalid_events: usize,
-    stderr: TailBuffer,
+    session_id: Option<NativeSessionId>,
+    session_invalid: bool,
+    usage: Option<NativeUsage>,
+    steps: usize,
 }
 
 impl DshCollector {
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
+            answerable_questions: false,
             framer: LineFramer::new(limits.max_protocol_line_bytes),
-            turn_end: None,
-            final_text: None,
-            error_event: None,
-            invalid_events: 0,
+            events: DshEvents::default(),
             stderr: TailBuffer::new(limits.max_diagnostic_bytes),
         }
     }
@@ -133,17 +228,7 @@ impl DshCollector {
 
 impl Collector for DshCollector {
     fn on_stdout(&mut self, chunk: &[u8]) {
-        let Self {
-            framer,
-            turn_end,
-            final_text,
-            error_event,
-            invalid_events,
-            ..
-        } = self;
-        framer.push(chunk, |line| {
-            handle_event(line, turn_end, final_text, error_event, invalid_events)
-        });
+        self.framer.push(chunk, |line| self.events.handle(line));
     }
 
     fn on_stderr(&mut self, chunk: &[u8]) {
@@ -153,23 +238,33 @@ impl Collector for DshCollector {
     fn finish_redacted(self: Box<Self>, exit_code: Option<i32>, redactor: &Redactor) -> Collected {
         let Self {
             mut framer,
-            mut turn_end,
-            mut final_text,
-            mut error_event,
-            mut invalid_events,
+            mut events,
+            answerable_questions,
             stderr,
             limits,
         } = *self;
-        framer.finish(|line| {
-            handle_event(
-                line,
-                &mut turn_end,
-                &mut final_text,
-                &mut error_event,
-                &mut invalid_events,
-            );
+        framer.finish(|line| events.handle(line));
+        let protocol_incomplete = framer.overflow || events.invalid_events > 0;
+        let DshEvents {
+            turn_end,
+            final_text,
+            error_event,
+            session_id,
+            session_invalid,
+            usage,
+            ..
+        } = events;
+        if session_invalid {
+            return Collected::invalid_native_session();
+        }
+        let mut continuation = session_id.clone().map(|session_id| Continuation {
+            session_id,
+            answerable: false,
         });
-        let protocol_incomplete = framer.overflow || invalid_events > 0;
+        let private_redactor = session_id
+            .as_ref()
+            .map(|id| redactor.with_secret(id.as_str()));
+        let redactor = private_redactor.as_ref().unwrap_or(redactor);
         let stderr_hint = stderr.failure_hint();
         let (diagnostic, mut redacted) = stderr.redacted_text(redactor);
         let exit = exit_code.unwrap_or(-1);
@@ -180,12 +275,14 @@ impl Collector for DshCollector {
             let (message, changed) = bound_diagnostic(&text, &limits, redactor);
             redacted |= changed;
             return Collected {
+                continuation,
                 outcome: RunOutcome::Failed { code, message },
                 final_text,
                 output_complete: false,
                 diagnostic,
                 protocol_incomplete,
                 redacted,
+                usage: None,
             };
         }
 
@@ -198,12 +295,14 @@ impl Collector for DshCollector {
                 let (message, changed) = bound_diagnostic(&message, &limits, redactor);
                 redacted |= changed;
                 return Collected {
+                    continuation,
                     outcome: RunOutcome::Failed { code, message },
                     final_text,
                     output_complete: false,
                     diagnostic,
                     protocol_incomplete,
                     redacted,
+                    usage: None,
                 };
             }
             return Collected::stream_incomplete("native turn_end event missing")
@@ -218,22 +317,47 @@ impl Collector for DshCollector {
                     append_diagnostic(&mut message, diagnostic.as_deref(), " ");
                     let code = classify_failure_with_hint(&message, stderr_hint);
                     return Collected {
+                        continuation,
                         outcome: RunOutcome::Failed { code, message },
                         final_text,
                         output_complete: false,
                         diagnostic,
                         protocol_incomplete,
                         redacted,
+                        usage: None,
+                    };
+                }
+                if answerable_questions && protocol_incomplete {
+                    return Collected::stream_incomplete("worker protocol stream was incomplete");
+                }
+                if answerable_questions
+                    && let Some(continuation) = &mut continuation
+                    && let Some(question) = final_text.as_deref().and_then(answerable_question)
+                {
+                    continuation.answerable = true;
+                    return Collected {
+                        continuation: Some(continuation.clone()),
+                        outcome: RunOutcome::NeedsInput {
+                            message: "worker asked a follow-up question".to_owned(),
+                        },
+                        final_text: Some(question),
+                        output_complete: true,
+                        diagnostic,
+                        protocol_incomplete,
+                        redacted,
+                        usage,
                     };
                 }
                 match final_text {
                     Some(text) if !text.trim().is_empty() => Collected {
+                        continuation,
                         outcome: RunOutcome::Completed,
                         final_text: Some(text),
                         output_complete: !protocol_incomplete,
                         diagnostic,
                         protocol_incomplete,
                         redacted,
+                        usage,
                     },
                     _ => Collected::stream_incomplete("native final event is empty")
                         .with_diagnostic(diagnostic)
@@ -241,6 +365,7 @@ impl Collector for DshCollector {
                 }
             }
             "blocked" => Collected {
+                continuation,
                 outcome: RunOutcome::NeedsInput {
                     message: "worker turn was blocked awaiting input or approval".to_string(),
                 },
@@ -249,6 +374,7 @@ impl Collector for DshCollector {
                 diagnostic,
                 protocol_incomplete,
                 redacted,
+                usage: None,
             },
             kind => {
                 let native = match (&turn_end.code, &turn_end.message) {
@@ -267,73 +393,115 @@ impl Collector for DshCollector {
                 let (message, changed) = bound_diagnostic(&text, &limits, redactor);
                 redacted |= changed;
                 Collected {
+                    continuation,
                     outcome: RunOutcome::Failed { code, message },
                     final_text,
                     output_complete: false,
                     diagnostic,
                     protocol_incomplete,
                     redacted,
+                    usage: None,
                 }
             }
         }
     }
 }
 
-fn handle_event(
-    line: &[u8],
-    turn_end: &mut Option<TurnEnd>,
-    final_text: &mut Option<String>,
-    error_event: &mut Option<String>,
-    invalid_events: &mut usize,
-) {
-    let value: Value = match serde_json::from_slice(line) {
-        Ok(value) => value,
-        Err(_) => {
-            *invalid_events = invalid_events.saturating_add(1);
-            return;
-        }
-    };
-    match value.get("type").and_then(Value::as_str) {
-        Some("session") => {}
-        Some("status") => {
-            if value.get("phase").and_then(Value::as_str) != Some("turn_end") {
+/// Headless DSH projects ordinary final text and a generic blocked reason.
+/// A controller can ask for this exact envelope to request another user turn.
+/// Native blocked/approval outcomes never enter this parser.
+fn answerable_question(text: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Question {
+        #[serde(rename = "type")]
+        kind: String,
+        question: String,
+    }
+    let question: Question = serde_json::from_str(text).ok()?;
+    (question.kind == "harness_bridge.question" && !question.question.trim().is_empty())
+        .then_some(question.question)
+}
+
+impl DshEvents {
+    fn handle(&mut self, line: &[u8]) {
+        let value: Value = match serde_json::from_slice(line) {
+            Ok(value) => value,
+            Err(_) => {
+                self.invalid_events = self.invalid_events.saturating_add(1);
                 return;
             }
-            let Some(reason) = value.get("reason") else {
-                return;
-            };
-            let kind = reason
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_string();
-            let error = reason.get("error");
-            *turn_end = Some(TurnEnd {
-                kind,
-                code: error
-                    .and_then(|error| error.get("code"))
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("session") => {
+                let id = value
+                    .get("sessionId")
                     .and_then(Value::as_str)
-                    .map(str::to_string),
-                message: error
-                    .and_then(|error| error.get("message"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            });
-        }
-        Some("final") => {
-            if let Some(text) = value.get("text").and_then(Value::as_str) {
-                *final_text = Some(text.to_string());
+                    .and_then(NativeSessionId::parse);
+                if id.is_none()
+                    || self
+                        .session_id
+                        .as_ref()
+                        .is_some_and(|existing| Some(existing) != id.as_ref())
+                {
+                    self.session_invalid = true;
+                } else {
+                    self.session_id = id;
+                }
             }
+            Some("status") => {
+                match value.get("phase").and_then(Value::as_str) {
+                    Some("step_end") => {
+                        let next = value.get("usage").and_then(NativeUsage::from_camel_case);
+                        self.usage = if self.steps == 0 {
+                            next
+                        } else {
+                            self.usage
+                                .zip(next)
+                                .and_then(|(total, next)| total.checked_sum(next))
+                        };
+                        self.steps = self.steps.saturating_add(1);
+                        return;
+                    }
+                    Some("turn_end") => {}
+                    _ => return,
+                }
+                let Some(reason) = value.get("reason") else {
+                    return;
+                };
+                let kind = reason
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string();
+                let error = reason.get("error");
+                self.turn_end = Some(TurnEnd {
+                    kind,
+                    code: error
+                        .and_then(|error| error.get("code"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    message: error
+                        .and_then(|error| error.get("message"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                });
+            }
+            Some("final") => {
+                if let Some(text) = value.get("text").and_then(Value::as_str) {
+                    self.final_text = Some(text.to_string());
+                }
+            }
+            Some("error") => {
+                let message = value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("dsh reported an error")
+                    .to_string();
+                self.error_event = Some(message);
+            }
+            _ => {}
         }
-        Some("error") => {
-            let message = value
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("dsh reported an error")
-                .to_string();
-            *error_event = Some(message);
-        }
-        _ => {}
     }
 }
 
@@ -422,13 +590,43 @@ mod tests {
     }
 
     #[test]
+    fn completed_question_and_native_blocked_are_distinct() {
+        let limits = Limits {
+            max_final_bytes: 4096,
+            max_diagnostic_bytes: 1024,
+            max_protocol_line_bytes: 4096,
+            max_protocol_bytes: 4096,
+        };
+        for (reason, exit, expected) in [("completed", 0, true), ("blocked", 1, false)] {
+            let mut collector = DshCollector::new(limits);
+            collector.answerable_questions = true;
+            for event in [
+                serde_json::json!({"type":"session","sessionId":"session-fixture"}),
+                serde_json::json!({"type":"status","phase":"turn_end","reason":{"kind":reason}}),
+                serde_json::json!({"type":"final","text":"{\"type\":\"harness_bridge.question\",\"question\":\"Which target?\"}"}),
+            ] {
+                collector.on_stdout(format!("{event}\n").as_bytes());
+            }
+            let collected = Box::new(collector).finish(Some(exit));
+            assert!(matches!(collected.outcome, RunOutcome::NeedsInput { .. }));
+            assert_eq!(
+                collected.continuation.is_some_and(|state| state.answerable),
+                expected
+            );
+            if expected {
+                assert_eq!(collected.final_text.as_deref(), Some("Which target?"));
+            }
+        }
+    }
+
+    #[test]
     fn rejects_non_headless_profile() {
         let temp = tempfile::tempdir().expect("temp dir");
         let program = temp.path().join("dsh");
         std::fs::write(&program, b"#!/bin/sh\n").expect("write program");
         let config = DshConfig {
             program,
-            version: "0.2.1".to_string(),
+            version: Some("0.2.1".to_string()),
             profile: "web".to_string(),
         };
         let error = DshAdapter::new(&config).expect_err("web profile must be rejected");

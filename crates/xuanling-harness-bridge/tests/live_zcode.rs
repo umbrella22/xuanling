@@ -22,7 +22,7 @@ const GATE: &str = "HARNESS_BRIDGE_LIVE_ZCODE";
 const SCRIPT_ENV: &str = "HARNESS_BRIDGE_LIVE_ZCODE_SCRIPT";
 const VERSION_ENV: &str = "HARNESS_BRIDGE_LIVE_ZCODE_VERSION";
 const DEFAULT_SCRIPT: &str = "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs";
-const DEFAULT_VERSION: &str = "0.17.0";
+const DEFAULT_VERSION: &str = "0.18.0";
 const NODE_ENV: &str = "HARNESS_BRIDGE_LIVE_ZCODE_NODE";
 const NODE_ENV_LEGACY: &str = "HARNESS_BRIDGE_LIVE_NODE";
 
@@ -64,7 +64,7 @@ fn zcode_config(runner: PathBuf, script: PathBuf) -> AdapterConfigs {
         zcode: Some(ZcodeConfig {
             runner,
             script,
-            version: live_common::cli_version(VERSION_ENV, DEFAULT_VERSION),
+            version: Some(live_common::cli_version(VERSION_ENV, DEFAULT_VERSION)),
             mode: "plan".to_string(),
         }),
         ..AdapterConfigs::default()

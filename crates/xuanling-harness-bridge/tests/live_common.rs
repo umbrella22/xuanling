@@ -112,6 +112,7 @@ pub fn base_config(
         env_allowlist: env_allowlist.iter().map(|name| name.to_string()).collect(),
         secret_env: secret_env.iter().map(|name| name.to_string()).collect(),
         adapters,
+        workers: BTreeMap::new(),
     }
 }
 
@@ -139,6 +140,7 @@ pub async fn run_job(config: RuntimeConfig, adapter_id: &str) -> FinalResult {
         task_file: None,
         save_result: false,
         deadline_at: Some(rfc3339_in(DEADLINE_SECONDS)),
+        deadline_ms: None,
     };
     let outcome = registry.submit(input).expect("live submit accepted");
     let job = outcome.job.clone();
@@ -153,7 +155,10 @@ pub async fn run_job(config: RuntimeConfig, adapter_id: &str) -> FinalResult {
         .expect("live job readable")
     {
         WaitOutcome::Final(result) => result,
-        WaitOutcome::Pending { status, elapsed_ms } => panic!(
+        WaitOutcome::Turn { .. } => panic!("single-turn job suspended unexpectedly"),
+        WaitOutcome::Pending {
+            status, elapsed_ms, ..
+        } => panic!(
             "live job did not settle after supervisor returned: status={status} \
              elapsed_ms={elapsed_ms} adapter={adapter_id}"
         ),

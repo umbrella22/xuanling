@@ -5,8 +5,8 @@ Run from the repository root:
 
     python3 scripts/harness-bridge/check-bridge-boundary.py
 
-The bridge is allowed to run one native worker, collect a bounded final answer
-and optionally publish one terminal Markdown file. It is NOT allowed to grow a
+The bridge runs native worker turns, manages their private temporary directories,
+and can publish one bounded terminal Markdown result per job. It is NOT allowed to grow a
 database, a periodic progress/event log, a lease/heartbeat mechanism or extra
 process-inspection tools. This script enforces that boundary:
 
@@ -17,9 +17,9 @@ process-inspection tools. This script enforces that boundary:
   3. source-scan: crates/xuanling-harness-bridge/src/**/*.rs must not reference forbidden
      persistence/process-exposure APIs or lease/event-log identifiers.
   4. tool-surface: crates/xuanling-harness-bridge/src/mcp.rs must register exactly
-     harness_health, harness_submit, harness_wait and harness_cancel.
+     harness_health, harness_submit, harness_wait, harness_continue, harness_finish and harness_cancel.
   5. budget-deadline: no `--max-budget-usd` anywhere in src, and supervisor.rs
-     must not construct a default task deadline when task.deadline_at is None.
+      must not construct a default task deadline when both deadline inputs are absent.
 
 Exit 0 with a per-check PASS summary, or exit 1 with file:line diagnostics.
 Python 3 standard library only.
@@ -52,8 +52,8 @@ FORBIDDEN_MANIFEST = (
 )
 
 # (label, compiled pattern, files where the pattern is allowed). The allowlist
-# is limited to report.rs: it is the only module permitted to create files, and
-# only through create_new + hard_link for the optional terminal report.
+# permits report.rs to use create_new + hard_link for the terminal report.
+# The DSH launch patch uses NamedTempFile only in the Job directory.
 SOURCE_PATTERNS = (
     ("sqlx", re.compile(r"\bsqlx\b", re.IGNORECASE), frozenset()),
     ("rusqlite", re.compile(r"\brusqlite\b", re.IGNORECASE), frozenset()),
@@ -94,14 +94,15 @@ SOURCE_PATTERNS = (
     ),
 )
 
-EXPECTED_TOOLS = {"harness_health", "harness_submit", "harness_wait", "harness_cancel"}
+EXPECTED_TOOLS = {
+    "harness_health", "harness_submit", "harness_wait", "harness_continue", "harness_finish", "harness_cancel",
+}
 RETIRED_TOOLS = {
     "harness_events",
     "harness_status",
     "harness_list",
     "harness_reply",
     "harness_approve",
-    "harness_continue",
 }
 
 BUDGET_PATTERNS = (
@@ -259,6 +260,10 @@ def check_sources(root: Path) -> str:
     for path in files:
         text = path.read_text(encoding="utf-8", errors="replace")
         for number, line in production_lines(text):
+            # This exact patch disables a native DSH plugin. It is not a
+            # Bridge DB operation and does not exempt the adapter from scans.
+            if path.name == "dsh.rs" and line.strip() == r'"- id: session-query-sqlite\n  disabled: true\n",':
+                continue
             for label, pattern, allowed in SOURCE_PATTERNS:
                 if path.name in allowed:
                     continue
@@ -270,7 +275,7 @@ def check_sources(root: Path) -> str:
 
 
 def check_tool_surface(root: Path) -> str:
-    """The controller surface is exactly the four result/control tools."""
+    """The controller surface is exactly the six result/control tools."""
     path = root / "crates" / "xuanling-harness-bridge" / "src" / "mcp.rs"
     try:
         text = path.read_text(encoding="utf-8")
@@ -297,7 +302,7 @@ def check_tool_surface(root: Path) -> str:
     )
     if registered != EXPECTED_TOOLS:
         raise CheckFailure(
-            "list_tools registrations do not match the four tools: "
+            "list_tools registrations do not match the six tools: "
             + ", ".join(sorted(registered))
         )
     return "exactly " + ", ".join(sorted(EXPECTED_TOOLS))
@@ -307,8 +312,8 @@ def check_budget_and_deadline(root: Path) -> str:
     """No injected consumption budget and no default task deadline.
 
     The supervisor check is deliberately textual. The authoritative spawn
-    deadline is `tokio_deadline(job.task.deadline_time())`, which is `None` when
-    `job.task.deadline_at` is `None`; `sleep_until(None)` must park forever. Any
+    deadline comes from the frozen monotonic `relative_deadline` or the explicit
+    RFC3339 `deadline_time()`; `sleep_until(None)` must park forever. Any
     `Duration::from_*` on a line that also names a deadline, or any
     `unwrap_or`-style fallback for a missing deadline, is rejected.
     """
@@ -350,7 +355,7 @@ def check_budget_and_deadline(root: Path) -> str:
     # A missing deadline must be represented as a pending future, never a timer.
     if "None => std::future::pending().await" not in supervisor:
         raise CheckFailure("supervisor.rs sleep_until no longer parks when deadline is None")
-    return "no --max-budget-usd; deadline only from explicit task.deadline_at"
+    return "no --max-budget-usd; no default task deadline"
 
 
 CHECKS = (

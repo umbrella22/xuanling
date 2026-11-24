@@ -4,7 +4,7 @@
 Checks, in order, stopping at the first failure:
 
 1. Every contract JSON parses.
-2. tools.json exposes exactly the four controller tools and the stable error codes.
+2. tools.json exposes exactly the six controller tools and the stable error codes.
 3. final-result.schema.json matches the FinalResult contract in src/jobs.rs.
 4. report-format.json fixes the version-1 Markdown header and body rules.
 5. adapters.json records fixed argv, prompt transport, terminal success and
@@ -45,7 +45,7 @@ CONTRACT_FILES = [
     "host-capabilities.json",
 ]
 
-TOOL_NAMES = ["harness_health", "harness_submit", "harness_wait", "harness_cancel"]
+TOOL_NAMES = ["harness_health", "harness_submit", "harness_wait", "harness_continue", "harness_finish", "harness_cancel"]
 ADAPTER_IDS = ["codex", "claude", "dsh", "zcode"]
 TERMINAL_STATUSES = [
     "completed",
@@ -69,6 +69,7 @@ ERROR_CODES = [
     "PATH_OUTSIDE_ROOT",
     "TASK_READ_FAILED",
     "ADAPTER_UNAVAILABLE",
+    "NATIVE_SESSION_PERSISTENCE_UNSUPPORTED",
     "INCOMPATIBLE_CLI",
     "AUTH_REQUIRED",
     "RATE_LIMIT",
@@ -79,6 +80,7 @@ ERROR_CODES = [
     "CLEANUP_UNCONFIRMED",
     "JOB_NOT_FOUND",
     "JOB_CONTEXT_LOST",
+    "INVALID_JOB_PHASE",
     "RESULT_TOO_LARGE",
     "REPORT_WRITE_FAILED",
     "SENSITIVE_PAYLOAD",
@@ -108,6 +110,8 @@ OPTIONAL_FINAL_FIELDS = [
     "delivery_error",
     "report_path",
     "report_error",
+    "duration_ms",
+    "usage",
 ]
 
 # Header render order from crates/xuanling-harness-bridge/src/report.rs.
@@ -124,7 +128,10 @@ REPORT_FIELDS = [
     "redacted",
     "cleanup_confirmed",
     "report_is_data",
+    "duration_ms",
+    "usage",
 ]
+OPTIONAL_REPORT_FIELDS = {"duration_ms", "usage"}
 
 EXPECTED_MANIFEST_KEYS = ["schema_version", "fixture_root", "path_base", "entries"]
 EXPECTED_ENTRY_KEYS = [
@@ -149,12 +156,12 @@ FORMAT_SUFFIX = {
     "empty": ".stdout",
 }
 
-HOST_IDS = ["codex", "claude-code", "dsh", "zcode", "trae"]
-HOST_NAMES = ["Codex", "Claude Code", "DSH", "ZCode", "Trae"]
+HOST_IDS = ["codex", "claude-code", "dsh", "zcode", "trae", "antigravity"]
+HOST_NAMES = ["Codex", "Claude Code", "DSH", "ZCode", "Trae", "Antigravity"]
 HOST_JOURNEY = {
     "verified": False,
     "status": "not_run",
-    "reason": "W3 requires an independent host profile; not executed in this environment",
+    "reason": "No signed-in host journey with its provider is recorded",
 }
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -245,7 +252,7 @@ def load_contract(state: dict[str, Any], name: str) -> None:
 def check_tools(state: dict[str, Any]) -> None:
     tools = state["tools.json"]
     expect(isinstance(tools, dict), "tools.json must be a JSON object")
-    expect(tools.get("contract_version") == 1, "contract_version must be 1")
+    expect(tools.get("contract_version") == 2, "contract_version must be 2")
     expect(tools.get("transport") == "mcp_stdio", "transport must be mcp_stdio")
 
     tool_list = tools.get("tools")
@@ -309,9 +316,27 @@ def check_tools(state: dict[str, Any]) -> None:
         "harness_submit save_result must default to false",
     )
     expect(
-        submit["properties"]["adapter"].get("enum") == ADAPTER_IDS,
-        f"harness_submit adapter enum must be {ADAPTER_IDS}",
+        submit["properties"]["adapter"] == {"type": "string"},
+        "harness_submit adapter must accept configured worker IDs",
     )
+    expect(
+        submit["properties"]["deadline_ms"] == {"type": "integer", "minimum": 1}
+        and "deadline_ms" not in submit["required"]
+        and submit.get("not") == {"required": ["deadline_at", "deadline_ms"]},
+        "deadline_ms must be positive, optional and exclusive with deadline_at",
+    )
+
+    expect(submit["properties"]["continuable"] == {"type": "boolean", "default": False},
+           "continuable must default to false")
+    followup = by_name["harness_continue"]["input_schema"]
+    expect(followup["required"] == ["job_id", "request_id"], "continue requires both IDs")
+    expect(followup["oneOf"] == one_of and followup["not"] == submit["not"],
+           "continue and submit must use the same input/deadline choices")
+    expect(set(followup["properties"]) == {"job_id", "request_id", "prompt", "task_file", "deadline_at", "deadline_ms"},
+           "continue inherits worker, workspace and report policy")
+    finish = by_name["harness_finish"]["input_schema"]
+    expect(finish["required"] == ["job_id"] and set(finish["properties"]) == {"job_id"},
+           "finish accepts only a job_id")
 
     wait = by_name["harness_wait"]["input_schema"]
     expect(wait["required"] == ["job_id"], "harness_wait must require job_id")
@@ -386,6 +411,11 @@ def check_final_result_schema(state: dict[str, Any]) -> None:
         defs.get("result_error", {}).get("required") == ["code", "message"],
         "result_error must require code and message",
     )
+    turn = defs.get("turn_snapshot", {})
+    expect(turn.get("additionalProperties") is False, "turn snapshot must be closed")
+    expect(set(turn.get("properties", {})) == {"turn", "worker_output", "output_complete", "redacted", "cleanup", "exit_code", "delivery_error", "started_at", "finished_at", "duration_ms", "usage"},
+           "turn snapshot exposes only current-turn result fields")
+
 
 
 def check_report_format(state: dict[str, Any]) -> None:
@@ -406,7 +436,9 @@ def check_report_format(state: dict[str, Any]) -> None:
     )
     for field in fields:
         expect(isinstance(field.get("type"), str), f"header field {field.get('name')!r} needs a type")
-        expect(field.get("required") is True, f"header field {field.get('name')!r} must be required")
+        name = field["name"]
+        required = name not in OPTIONAL_REPORT_FIELDS
+        expect(field.get("required") is required, f"header field {name!r} required flag must be {required}")
 
     body = report.get("body")
     expect(isinstance(body, dict), "report body must be an object")
@@ -422,7 +454,7 @@ def check_report_format(state: dict[str, Any]) -> None:
 def check_adapters(state: dict[str, Any]) -> None:
     contract = state["adapters.json"]
     expect(isinstance(contract, dict), "adapters.json must be an object")
-    expect(contract.get("contract_version") == 1, "adapters contract_version must be 1")
+    expect(contract.get("contract_version") == 2, "adapters contract_version must be 2")
     adapters = contract.get("adapters")
     expect(isinstance(adapters, list), "adapters must be an array")
     ids = [adapter.get("id") for adapter in adapters]
@@ -559,6 +591,7 @@ def check_host_capabilities(state: dict[str, Any]) -> None:
     expect(isinstance(hosts, list), "hosts must be an array")
     expect([host.get("id") for host in hosts] == HOST_IDS, f"host ids must be {HOST_IDS}")
     expect([host.get("name") for host in hosts] == HOST_NAMES, f"host names must be {HOST_NAMES}")
+    expect(hosts[-1].get("worker_adapter") is None, "Antigravity is controller-only")
     for host in hosts:
         expect(host.get("role") == "controller", f"{host['id']}: role must be controller")
         expect(
@@ -1260,7 +1293,7 @@ def main() -> int:
     for name in CONTRACT_FILES:
         run(f"contract parse: {name}", lambda name=name: load_contract(state, name))
 
-    run("contracts: four-tool surface and error codes", lambda: check_tools(state))
+    run("contracts: six-tool surface and error codes", lambda: check_tools(state))
     run("contracts: FinalResult schema", lambda: check_final_result_schema(state))
     run("contracts: report format v1", lambda: check_report_format(state))
     run("contracts: adapters", lambda: check_adapters(state))

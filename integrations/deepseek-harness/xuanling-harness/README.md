@@ -19,7 +19,7 @@ flowchart TD
   C[DSH startActivation] --> D[harness-bridge provider]
   B --> E[health then submit]
   D --> E
-  E --> F{Native session persistence disabled?}
+  E --> F{Single-turn session policy admitted?}
   F -->|No| G[Reject before worker spawn]
   F -->|Yes| H[Native worker]
   H --> I[wait windows until terminal]
@@ -67,11 +67,10 @@ contract cannot represent a different worker cwd. Configure another instance
 with distinct provider/tool names for another adapter or workspace.
 
 Codex always receives `--ephemeral`; Claude Code always receives
-`--no-session-persistence`. DSH and ZCode workers currently reject with
-`NATIVE_SESSION_PERSISTENCE_UNSUPPORTED`: their existing adapter invocations
-have no verified persistence suppression. DSH remains supported as the
-controller. An older Bridge that omits
-`native_session_persistence_disabled: true` also rejects before submit.
+`--no-session-persistence`. Contract v1 requires `native_session_persistence_disabled: true`.
+Contract v2 uses the bridge's `submittable` and `session_policy` fields.
+An admitted worker can use native suppression or managed temporary storage.
+The thin adapter submits a single turn in both versions.
 
 The adapter reads only the trusted Bridge config to resolve the workspace.
 The SDK passes its standard baseline environment to Bridge. Optional `env`

@@ -283,6 +283,7 @@ async fn no_default_deadline_or_budget() {
     let outcome = registry.wait(&job.id, Some(0)).await.expect("job readable");
     let result = match outcome {
         WaitOutcome::Final(result) => result,
+        WaitOutcome::Turn { .. } => panic!("single-turn job suspended unexpectedly"),
         WaitOutcome::Pending { status, .. } => panic!("silent job unexpectedly pending: {status}"),
     };
     assert_eq!(result.status, TerminalStatus::Completed);

@@ -1,10 +1,13 @@
 # Codex as controller
 
-`verified: false — configuration syntax only; live host journey not executed (W3)`
+Codex CLI `0.171.0` on macOS arm64 completed a two-turn Codex job and a
+DSH cross-review through the MCP server using loopback providers. The
+signed-in provider journey is pending.
 
 Codex CLI is a controller here: it mounts the bridge as one MCP server through
 its user configuration. A worker is a separately configured CLI selected by
-`harness_submit.adapter` (for example `codex` for a nested Codex run). Build the
+`harness_submit.adapter` (for example `codex` for a nested Codex run). For Codex-to-Codex work, select the isolated worker mode documented in
+the [bridge README](../README.md#native-worker-sessions). Build the
 bridge first with `cargo build -p xuanling-harness-bridge`.
 
 ## MCP server entry
@@ -27,6 +30,24 @@ args = [
 - Tool names should appear as `mcp__harness_bridge__<tool>`; confirm the exact
   names in the host tool list because display naming is host-owned.
 
+## Headless controller permissions and environment
+
+The controller's MCP approval policy applies to `harness_submit`,
+`harness_continue`, `harness_finish`, and `harness_cancel`. A headless Codex
+profile with `approval_policy = "never"` needs tool-specific approval for
+mutating calls to a trusted bridge. For example, this entry approves job
+submission in that profile.
+
+```toml
+[mcp_servers.harness_bridge.tools.harness_submit]
+approval_mode = "approve"
+```
+
+The MCP server's `env_vars` names select worker settings to forward from the
+launching process. Bridge's `env_allowlist` then selects which of those
+settings can reach the native worker. For example, a DSH worker that uses a
+key from the process environment needs `DEEPSEEK_API_KEY` in both lists.
+
 ## Minimal journey
 
 1. `harness_health` with `{}`. Keep `instance_id` for this bridge process.
@@ -48,5 +69,4 @@ args = [
 4. Inspect `result.worker_final_output`, `result.status`,
    `result.output_complete` and `result.cleanup`.
 
-There is no default task deadline or budget. The bridge does not approve Codex
-prompts or continue a worker that needs input.
+There is no default task deadline or budget. Continuation requires an explicit `harness_continue` call on a suspended job.

@@ -28,7 +28,7 @@ ZCode project MCP configuration uses the standard `mcpServers` object in
 
 - Mount point: `<project-root>/.mcp.json`.
 - Plugin-packaged MCP servers may be displayed with a plugin prefix; confirm the
-  exact four tool names in ZCode's current tool list. The repository's XuanLing
+  exact tool names in ZCode's current tool list. The repository's XuanLing
   plugin documentation records ZCode 3.10.2 as a validated host for that
   plugin's naming, not for this bridge.
 - The bridge itself is a plain stdio MCP server; no ZCode marketplace entry is

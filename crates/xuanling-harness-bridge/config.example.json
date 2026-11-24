@@ -27,7 +27,6 @@
   "adapters": {
     "codex": {
       "program": "/absolute/path/to/codex",
-      "version": "0.165.0",
       "sandbox": "read-only",
       "skip_git_repo_check": true
     },
@@ -39,14 +38,21 @@
     },
     "dsh": {
       "program": "/absolute/path/to/dsh",
-      "version": "0.2.1",
       "profile": "headless"
     },
     "zcode": {
       "runner": "/absolute/path/to/node",
       "script": "/absolute/path/to/zcode.cjs",
-      "version": "0.17.0",
       "mode": "plan"
+    }
+  },
+  "workers": {
+    "codex-review": {
+      "kind": "codex",
+      "program": "/absolute/path/to/codex",
+      "sandbox": "read-only",
+      "reasoning_effort": "medium",
+      "ignore_user_config": true
     }
   }
 }

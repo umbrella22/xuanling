@@ -4,6 +4,10 @@
 //! protocol state only; the bridge keeps a bounded final answer and a bounded
 //! failure diagnostic, never the raw stdout/stderr stream.
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 use crate::error::ErrorCode;
 use crate::redact::Redactor;
 
@@ -27,17 +31,103 @@ pub enum RunOutcome {
 /// Everything an adapter extracts from one run.
 #[derive(Clone, Debug)]
 pub struct Collected {
+    pub continuation: Option<Continuation>,
     pub outcome: RunOutcome,
     pub final_text: Option<String>,
     pub output_complete: bool,
     pub diagnostic: Option<String>,
     pub protocol_incomplete: bool,
     pub redacted: bool,
+    pub usage: Option<NativeUsage>,
+}
+
+/// A native handle and whether the latest output is an answerable question.
+#[derive(Clone, Debug)]
+pub struct Continuation {
+    pub session_id: crate::session::NativeSessionId,
+    pub answerable: bool,
+}
+
+/// Numeric counters explicitly reported by a native worker for this run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NativeUsage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
+}
+
+impl NativeUsage {
+    pub(crate) fn from_codex(value: &Value) -> Option<Self> {
+        Self {
+            input_tokens: value.get("input_tokens").and_then(Value::as_u64),
+            cached_input_tokens: value.get("cached_input_tokens").and_then(Value::as_u64),
+            cache_write_input_tokens: value
+                .get("cache_write_input_tokens")
+                .and_then(Value::as_u64),
+            output_tokens: value.get("output_tokens").and_then(Value::as_u64),
+            reasoning_output_tokens: value.get("reasoning_output_tokens").and_then(Value::as_u64),
+            total_tokens: value.get("total_tokens").and_then(Value::as_u64),
+        }
+        .when_reported()
+    }
+
+    pub(crate) fn from_camel_case(value: &Value) -> Option<Self> {
+        Self {
+            input_tokens: value.get("inputTokens").and_then(Value::as_u64),
+            cached_input_tokens: value.get("cacheReadTokens").and_then(Value::as_u64),
+            cache_write_input_tokens: value.get("cacheWriteTokens").and_then(Value::as_u64),
+            output_tokens: value.get("outputTokens").and_then(Value::as_u64),
+            reasoning_output_tokens: value.get("reasoningTokens").and_then(Value::as_u64),
+            total_tokens: value.get("totalTokens").and_then(Value::as_u64),
+        }
+        .when_reported()
+    }
+
+    pub(crate) fn checked_sum(self, other: Self) -> Option<Self> {
+        self.combine(other, u64::checked_add)
+    }
+
+    pub(crate) fn checked_delta(self, previous: Self) -> Option<Self> {
+        self.combine(previous, u64::checked_sub)
+    }
+
+    fn combine(self, other: Self, operation: fn(u64, u64) -> Option<u64>) -> Option<Self> {
+        let combine = |a: Option<u64>, b: Option<u64>| a.zip(b).and_then(|(a, b)| operation(a, b));
+        Self {
+            input_tokens: combine(self.input_tokens, other.input_tokens),
+            cached_input_tokens: combine(self.cached_input_tokens, other.cached_input_tokens),
+            cache_write_input_tokens: combine(
+                self.cache_write_input_tokens,
+                other.cache_write_input_tokens,
+            ),
+            output_tokens: combine(self.output_tokens, other.output_tokens),
+            reasoning_output_tokens: combine(
+                self.reasoning_output_tokens,
+                other.reasoning_output_tokens,
+            ),
+            total_tokens: combine(self.total_tokens, other.total_tokens),
+        }
+        .when_reported()
+    }
+
+    pub(crate) fn when_reported(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
 }
 
 impl Collected {
     pub fn failed(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
+            continuation: None,
             outcome: RunOutcome::Failed {
                 code,
                 message: message.into(),
@@ -47,11 +137,17 @@ impl Collected {
             diagnostic: None,
             protocol_incomplete: false,
             redacted: false,
+            usage: None,
         }
     }
 
     pub fn stream_incomplete(message: impl Into<String>) -> Self {
         Self::failed(ErrorCode::StreamIncomplete, message)
+    }
+
+    pub(crate) fn invalid_native_session() -> Self {
+        // Untrusted session values may also appear in the response or error.
+        Self::stream_incomplete("worker reported an invalid or conflicting private session")
     }
 
     pub fn with_diagnostic(mut self, diagnostic: Option<String>) -> Self {
@@ -69,6 +165,9 @@ impl Collected {
 pub trait Collector: Send {
     fn on_stdout(&mut self, chunk: &[u8]);
     fn on_stderr(&mut self, chunk: &[u8]);
+    fn protocol_events_seen(&self) -> Option<u64> {
+        None
+    }
     fn finish(self: Box<Self>, exit_code: Option<i32>) -> Collected {
         self.finish_redacted(exit_code, &Redactor::from_env_names(&[]))
     }

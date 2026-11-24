@@ -1,5 +1,5 @@
 {
-  "contract_version": 1,
+  "contract_version": 2,
   "common_rules": [
     "Every worker program path is a configured absolute path. The bridge never guesses a worker through PATH.",
     "The bridge injects no consumption budget, no default task deadline, no automatic model fallback and no automatic retry.",
@@ -35,10 +35,10 @@
         "--skip-git-repo-check",
         "-"
       ],
-      "argv_notes": "The -s value is the configured sandbox (read-only, workspace-write or danger-full-access). --skip-git-repo-check is included only when configured true (default true). -m <model> is inserted before the final - only when a model is configured. The final - means the task is read from stdin. Native session persistence is disabled by --ephemeral. observed_argv and live_success_evidence describe historical captures before this policy.",
+      "argv_notes": "The -s value is the configured sandbox (read-only, workspace-write or danger-full-access). --skip-git-repo-check is included when configured true (default true). Trusted configuration can add -m <model>, -c model_reasoning_effort=<effort>, and either --profile=<name> or --ignore-user-config. The final - reads the task from stdin. --ephemeral disables native session persistence. observed_argv and live_success_evidence describe historical captures before this policy. api_base_url supplies a trusted openai_base_url override. For 0.171.0 isolated resume, use the exact previous UUID and reapply the sandbox as a config override.",
       "prompt_transport": "stdin",
       "terminal_success": {
-        "rule": "exit code 0 AND a turn.completed event AND a non-empty item.completed agent_message text. A turn.failed event or a stream error event is a failure even when a partial agent message was printed. Exit 0 alone, or a final-looking message alone, is never success.",
+        "rule": "exit code 0 AND a turn.completed event AND a non-empty item.completed agent_message text. A turn.failed event or a non-retry stream error event is a failure even when a partial agent message was printed. Exit 0 alone, or a final-looking message alone, is never success.",
         "required_signals": [
           "exit_code == 0",
           "event type == turn.completed",
@@ -46,7 +46,7 @@
         ],
         "failure_signals": [
           "event type == turn.failed",
-          "stream event type == error",
+          "non-retry stream event type == error, or exhausted reconnect without a successful terminal event",
           "non-zero exit code",
           "missing turn.completed (STREAM_INCOMPLETE)",
           "missing or empty agent_message (STREAM_INCOMPLETE)"
@@ -55,7 +55,8 @@
       "capabilities": {
         "non_interactive": true,
         "needs_input": false,
-        "native_session_persistence_disabled": true
+        "native_session_persistence_disabled": true,
+        "continuable": true
       },
       "needs_input_signal": null,
       "live_success": "verified",
@@ -67,7 +68,11 @@
       "native_session_policy": {
         "launch_allowed": true,
         "suppression_flag": "--ephemeral",
-        "evidence": "CLI help and offline argv/admission tests; live session IO is unverified"
+        "evidence": "Legacy single-turn uses --ephemeral. The pinned isolated mode also uses private HOME and CODEX_HOME and disables plugins.",
+        "single_turn": "disabled",
+        "multi_turn": "isolated_temporary",
+        "isolated_cli_version": "0.171.0",
+        "isolated_mode": "macOS arm64 with ignore_user_config=true"
       }
     },
     {
@@ -115,7 +120,8 @@
       "capabilities": {
         "non_interactive": true,
         "needs_input": true,
-        "native_session_persistence_disabled": true
+        "native_session_persistence_disabled": true,
+        "continuable": false
       },
       "needs_input_signal": "A result object with is_error=true, a non-empty permission_denials array and an empty result maps to NEEDS_INPUT. With --permission-prompts none the CLI denies instead of prompting; the bridge does not approve or queue a prompt.",
       "live_success": "blocked_missing_credentials",
@@ -128,7 +134,11 @@
       "native_session_policy": {
         "launch_allowed": true,
         "suppression_flag": "--no-session-persistence",
-        "evidence": "CLI help and offline argv/admission tests; live session IO is unverified"
+        "evidence": "Claude CLI 2.1.311 on macOS arm64 completed a loopback single turn with no JSONL transcript in its test home; real provider success remains pending",
+        "single_turn": "disabled",
+        "multi_turn": "unsupported",
+        "isolated_cli_version": null,
+        "isolated_mode": null
       }
     },
     {
@@ -148,10 +158,12 @@
       "argv_template": [
         "--profile",
         "headless",
+        "--patch",
+        "<job patch>",
         "--json",
         "-"
       ],
-      "argv_notes": "The profile must be headless; the task is read from stdin because the final argument is -. The JSON projection writes session, status, text/thinking, tool_call/tool_result, final and run-level error events. This historical argv is not currently launchable: native session suppression is unverified.",
+      "argv_notes": "On 0.2.2-rc.5, use a generated patch in the Job directory. On follow-up add --session-id with the collected session ID. The prompt is read from stdin.",
       "prompt_transport": "stdin",
       "terminal_success": {
         "rule": "exit code 0 AND status phase=turn_end with reason.kind=completed AND a non-empty final event text AND no run-level error event. A final event alone, or exit 0 alone, is never success.",
@@ -174,9 +186,10 @@
       "capabilities": {
         "non_interactive": true,
         "needs_input": true,
-        "native_session_persistence_disabled": false
+        "native_session_persistence_disabled": true,
+        "continuable": true
       },
-      "needs_input_signal": "status phase=turn_end with reason.kind=blocked maps to NEEDS_INPUT.",
+      "needs_input_signal": "A successful, continuable DSH final can carry the exact harness_bridge.question JSON envelope. Native blocked keeps terminal NEEDS_INPUT.",
       "live_success": "blocked_missing_credentials",
       "live_success_evidence": {
         "evidence_fixture": "tests/fixtures/captured/dsh-0.2.1-missing-credential.ndjson",
@@ -185,9 +198,13 @@
         "blocker": "No live DSH success was obtainable in this environment; the headless runner reported MISSING_CREDENTIAL."
       },
       "native_session_policy": {
-        "launch_allowed": false,
+        "launch_allowed": true,
         "suppression_flag": null,
-        "evidence": "No verified suppression in the adapter invocation; submission is blocked"
+        "evidence": "On the verified CLI only, the private DSH_HOME contains profiles and caches. Single-turn disables transcript, query and projection plugins. Multi-turn uses scoped JSONL and exact --session-id.",
+        "single_turn": "disabled",
+        "multi_turn": "isolated_temporary",
+        "isolated_cli_version": "0.2.2-rc.5",
+        "isolated_mode": "macOS arm64 headless"
       }
     },
     {
@@ -213,15 +230,14 @@
       ],
       "argv_template": [
         "<zcode.cjs>",
-        "--prompt",
-        "<prompt>",
+        "--prompt=<task>",
         "--json",
         "--mode",
-        "<mode>",
+        "plan",
         "--cwd",
-        "<workspace_root>"
+        "<workspace>"
       ],
-      "argv_notes": "The program is the configured node runner and the first argument is the configured zcode.cjs path. mode must be one of build, edit, plan or guarded; yolo is rejected because it bypasses approvals. The task travels in argv, not stdin. --prompt otherwise defaults to --mode yolo, so a mode is always explicit. Model/provider selection is owned by the ZCode CLI configuration; the bridge does not override it (there is no verified headless --model flag). The headless CLI has no --model flag; model/provider selection comes from the ZCode provider configuration. The headless path does not resolve the account-provider defaultModelSelection (account:bigmodel-individual-coding-plan) and falls back to the first personal provider. For the BigModel coding plan, configure a personal API-key provider (api=anthropic-messages, baseUrl=https://open.bigmodel.cn/api/anthropic, model=GLM-5.3-Flash) and select it as the default. This historical argv is not currently launchable: native session suppression is unverified.",
+      "argv_notes": "For 0.18.0, the fixed mode excludes yolo. A follow-up adds --resume with the collected session ID before --prompt. The caller must explicitly supply any provider configuration allowed to the worker.",
       "prompt_transport": "argv",
       "terminal_success": {
         "rule": "exit code 0 AND stdout parses as one JSON object with a non-empty response string. The installed headless CLI omits the type field in the ordinary path; type=result is also accepted, but any other explicit type is a native failure. Empty stdout with a non-zero exit is classified from stderr. Empty stdout with exit 0, or an object without response text, is STREAM_INCOMPLETE.",
@@ -241,7 +257,8 @@
       "capabilities": {
         "non_interactive": true,
         "needs_input": false,
-        "native_session_persistence_disabled": false
+        "native_session_persistence_disabled": false,
+        "continuable": true
       },
       "needs_input_signal": null,
       "live_success": "verified",
@@ -267,9 +284,13 @@
         "verified_route": "personal API-key provider for the BigModel coding plan"
       },
       "native_session_policy": {
-        "launch_allowed": false,
+        "launch_allowed": true,
         "suppression_flag": null,
-        "evidence": "No verified suppression in the adapter invocation; submission is blocked"
+        "evidence": "On the verified CLI only, storage and logs are under the Job root. The native SQLite file appears under the private HOME. Exact --resume loads only the Job session.",
+        "single_turn": "isolated_temporary",
+        "multi_turn": "isolated_temporary",
+        "isolated_cli_version": "0.18.0",
+        "isolated_mode": "macOS arm64 runner and CLI script"
       }
     }
   ]

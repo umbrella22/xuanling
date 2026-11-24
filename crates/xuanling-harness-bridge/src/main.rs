@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use rmcp::ServiceExt;
 
 use xuanling_harness_bridge::config::RuntimeConfig;
@@ -22,6 +22,17 @@ struct Cli {
     /// Trusted bridge configuration (JSON). Omit for an adapter-less instance.
     #[arg(long, value_name = "PATH")]
     config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<CliCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum CliCommand {
+    /// Validate a trusted configuration and probe installed worker versions.
+    Doctor {
+        #[arg(long, value_name = "PATH")]
+        config: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -32,14 +43,6 @@ fn main() -> ExitCode {
         .init();
 
     let cli = Cli::parse();
-    let config = match RuntimeConfig::load(cli.config.as_deref()) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("harness-bridge: {error}");
-            return ExitCode::from(2);
-        }
-    };
-
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -52,6 +55,24 @@ fn main() -> ExitCode {
     };
 
     let code = runtime.block_on(async move {
+        if let Some(CliCommand::Doctor { config }) = cli.command {
+            let report = xuanling_harness_bridge::doctor::inspect(&config).await;
+            match serde_json::to_string_pretty(&report) {
+                Ok(json) => println!("{json}"),
+                Err(error) => {
+                    eprintln!("harness-bridge doctor: {error}");
+                    return 2;
+                }
+            }
+            return u8::from(!report.ok);
+        }
+        let config = match RuntimeConfig::load(cli.config.as_deref()).await {
+            Ok(config) => config,
+            Err(error) => {
+                eprintln!("harness-bridge: {error}");
+                return 2;
+            }
+        };
         let registry = Arc::new(Registry::new(Arc::new(config)));
         let server = BridgeServer::new(registry.clone());
         let service = match server.serve(rmcp::transport::stdio()).await {

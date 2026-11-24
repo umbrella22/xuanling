@@ -127,6 +127,8 @@ pub struct BridgeConfig {
     pub secret_env: Vec<String>,
     #[serde(default)]
     pub adapters: AdapterConfigs,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workers: BTreeMap<String, WorkerConfig>,
 }
 
 impl Default for BridgeConfig {
@@ -146,6 +148,7 @@ impl Default for BridgeConfig {
             env_allowlist: Vec::new(),
             secret_env: Vec::new(),
             adapters: AdapterConfigs::default(),
+            workers: BTreeMap::new(),
         }
     }
 }
@@ -163,24 +166,123 @@ pub struct AdapterConfigs {
     pub zcode: Option<ZcodeConfig>,
 }
 
+pub(crate) const LEGACY_WORKER_IDS: [&str; 4] = ["claude", "codex", "dsh", "zcode"];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum WorkerConfig {
+    Codex(CodexConfig),
+    Claude(ClaudeConfig),
+    Dsh(DshConfig),
+    Zcode(ZcodeConfig),
+}
+
+impl WorkerConfig {
+    pub(crate) fn version(&self) -> Option<&str> {
+        match self {
+            Self::Codex(config) => config.version.as_deref(),
+            Self::Claude(config) => config.version.as_deref(),
+            Self::Dsh(config) => config.version.as_deref(),
+            Self::Zcode(config) => config.version.as_deref(),
+        }
+    }
+
+    pub(crate) fn set_version(&mut self, version: String) {
+        *match self {
+            Self::Codex(config) => &mut config.version,
+            Self::Claude(config) => &mut config.version,
+            Self::Dsh(config) => &mut config.version,
+            Self::Zcode(config) => &mut config.version,
+        } = Some(version);
+    }
+}
+
+impl BridgeConfig {
+    pub(crate) fn worker_configs(&self) -> Result<BTreeMap<String, WorkerConfig>, BridgeError> {
+        let mut workers = BTreeMap::new();
+        for (id, worker) in &self.workers {
+            if LEGACY_WORKER_IDS.contains(&id.as_str()) {
+                return Err(BridgeError::config(format!(
+                    "worker ID {id} is reserved for adapters"
+                )));
+            }
+            if id.is_empty()
+                || !id
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+            {
+                return Err(BridgeError::config(
+                    "worker IDs must use ASCII letters, digits, '-' or '_'",
+                ));
+            }
+            workers.insert(id.clone(), worker.clone());
+        }
+        let legacy = &self.adapters;
+        for (id, worker) in [
+            ("codex", legacy.codex.clone().map(WorkerConfig::Codex)),
+            ("claude", legacy.claude.clone().map(WorkerConfig::Claude)),
+            ("dsh", legacy.dsh.clone().map(WorkerConfig::Dsh)),
+            ("zcode", legacy.zcode.clone().map(WorkerConfig::Zcode)),
+        ] {
+            if let Some(worker) = worker {
+                workers.insert(id.to_string(), worker);
+            }
+        }
+        Ok(workers)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodexConfig {
     pub program: PathBuf,
-    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(default = "default_codex_sandbox")]
     pub sandbox: String,
     #[serde(default = "default_true")]
     pub skip_git_repo_check: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Optional trusted OpenAI-compatible Responses endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<CodexReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_user_config: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodexReasoningEffort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl CodexReasoningEffort {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaudeConfig {
     pub program: PathBuf,
-    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(default = "default_claude_permission_mode")]
     pub permission_mode: String,
     #[serde(default)]
@@ -193,7 +295,8 @@ pub struct ClaudeConfig {
 #[serde(deny_unknown_fields)]
 pub struct DshConfig {
     pub program: PathBuf,
-    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(default = "default_dsh_profile")]
     pub profile: String,
 }
@@ -205,11 +308,60 @@ pub struct ZcodeConfig {
     pub runner: PathBuf,
     /// Absolute path to the ZCode `zcode.cjs` entry point.
     pub script: PathBuf,
-    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// Explicit non-interactive permission mode. `yolo` is rejected because it
     /// bypasses approvals; the bridge does not proxy approvals. Model/provider
     /// selection stays in the ZCode CLI's own configuration.
     pub mode: String,
+}
+
+pub(crate) struct ValidatedPaths {
+    workspaces: BTreeMap<String, PathBuf>,
+    results_dir: Option<ReportDirectory>,
+}
+
+impl BridgeConfig {
+    pub(crate) fn validate_paths_and_limits(&self) -> Result<ValidatedPaths, BridgeError> {
+        validate_positive("max_active_jobs", self.max_active_jobs)?;
+        validate_positive("max_retained_jobs", self.max_retained_jobs)?;
+        validate_positive("max_final_bytes", self.max_final_bytes)?;
+        validate_positive("max_diagnostic_bytes", self.max_diagnostic_bytes)?;
+        validate_positive("max_protocol_line_bytes", self.max_protocol_line_bytes)?;
+        validate_positive("max_protocol_bytes", self.max_protocol_bytes)?;
+        validate_positive("max_prompt_bytes", self.max_prompt_bytes)?;
+        if self.max_retained_jobs < self.max_active_jobs {
+            return Err(BridgeError::config(
+                "max_retained_jobs must be at least max_active_jobs",
+            ));
+        }
+
+        let mut workspaces = BTreeMap::new();
+        for (id, root) in &self.workspaces {
+            if id.is_empty() {
+                return Err(BridgeError::config("workspace id must not be empty"));
+            }
+            let canonical = canonical_directory(root, "workspace")?;
+            workspaces.insert(id.clone(), canonical);
+        }
+
+        let results_dir = match &self.results_dir {
+            Some(path) => Some(
+                ReportDirectory::open(canonical_directory(path, "results_dir")?)
+                    .map_err(|error| BridgeError::config(error.message))?,
+            ),
+            None => None,
+        };
+
+        for name in self.env_allowlist.iter().chain(self.secret_env.iter()) {
+            validate_env_name(name)?;
+        }
+
+        Ok(ValidatedPaths {
+            workspaces,
+            results_dir,
+        })
+    }
 }
 
 /// Resolved configuration bound to one bridge instance.
@@ -225,7 +377,7 @@ pub struct RuntimeConfig {
     pub max_prompt_bytes: usize,
     pub results_dir: Option<ReportDirectory>,
     pub workspaces: BTreeMap<String, PathBuf>,
-    pub adapters: BTreeMap<&'static str, Arc<dyn Adapter>>,
+    pub adapters: BTreeMap<String, Arc<dyn Adapter>>,
     pub redactor: Arc<Redactor>,
     pub revision: String,
     env_allowlist: Vec<String>,
@@ -235,51 +387,51 @@ pub struct RuntimeConfig {
 impl RuntimeConfig {
     /// Load and validate configuration. A missing path yields an adapter-less
     /// instance that still answers `harness_health`.
-    pub fn load(path: Option<&Path>) -> Result<Self, BridgeError> {
+    pub async fn load(path: Option<&Path>) -> Result<Self, BridgeError> {
         let raw = match path {
             Some(path) => read_config(path)?,
             None => BridgeConfig::default(),
         };
-        Self::from_config(raw)
+        let paths = raw.validate_paths_and_limits()?;
+        let mut workers = raw.worker_configs()?;
+        for (id, worker) in &mut workers {
+            if worker.version().is_none() {
+                let version = crate::doctor::probe_version(worker)
+                    .await
+                    .map_err(|error| {
+                        BridgeError::config(format!("worker {id}: {}", error.message))
+                    })?;
+                worker.set_version(version);
+            }
+        }
+        Self::from_resolved_workers(raw, paths, &workers)
     }
 
-    /// Validate an in-memory configuration (used by tests and `main`).
+    /// Validate an in-memory configuration with explicit CLI versions.
     pub fn from_config(raw: BridgeConfig) -> Result<Self, BridgeError> {
-        validate_positive("max_active_jobs", raw.max_active_jobs)?;
-        validate_positive("max_retained_jobs", raw.max_retained_jobs)?;
-        validate_positive("max_final_bytes", raw.max_final_bytes)?;
-        validate_positive("max_diagnostic_bytes", raw.max_diagnostic_bytes)?;
-        validate_positive("max_protocol_line_bytes", raw.max_protocol_line_bytes)?;
-        validate_positive("max_protocol_bytes", raw.max_protocol_bytes)?;
-        validate_positive("max_prompt_bytes", raw.max_prompt_bytes)?;
-        if raw.max_retained_jobs < raw.max_active_jobs {
-            return Err(BridgeError::config(
-                "max_retained_jobs must be at least max_active_jobs",
-            ));
-        }
+        let paths = raw.validate_paths_and_limits()?;
+        let workers = raw.worker_configs()?;
+        Self::from_resolved_workers(raw, paths, &workers)
+    }
 
-        let mut workspaces = BTreeMap::new();
-        for (id, root) in &raw.workspaces {
-            if id.is_empty() {
-                return Err(BridgeError::config("workspace id must not be empty"));
-            }
-            let canonical = canonical_directory(root, "workspace")?;
-            workspaces.insert(id.clone(), canonical);
-        }
-
-        let results_dir = match &raw.results_dir {
-            Some(path) => Some(
-                ReportDirectory::open(canonical_directory(path, "results_dir")?)
-                    .map_err(|error| BridgeError::config(error.message))?,
-            ),
-            None => None,
-        };
-
-        for name in raw.env_allowlist.iter().chain(raw.secret_env.iter()) {
-            validate_env_name(name)?;
-        }
-
-        let adapters = adapters::build(&raw.adapters)?;
+    fn from_resolved_workers(
+        raw: BridgeConfig,
+        paths: ValidatedPaths,
+        workers: &BTreeMap<String, WorkerConfig>,
+    ) -> Result<Self, BridgeError> {
+        let ValidatedPaths {
+            workspaces,
+            results_dir,
+        } = paths;
+        let adapters: BTreeMap<_, _> = workers
+            .iter()
+            .map(|(id, worker)| {
+                let adapter = adapters::build(worker).map_err(|error| {
+                    BridgeError::config(format!("worker {id}: {}", error.message))
+                })?;
+                Ok((id.clone(), adapter))
+            })
+            .collect::<Result<_, BridgeError>>()?;
         let redactor = Arc::new(Redactor::from_env_names(&raw.secret_env));
 
         let mut hasher = Sha256::new();
@@ -289,6 +441,11 @@ impl RuntimeConfig {
             serde_json::to_vec(&raw)
                 .map_err(|error| BridgeError::config(format!("serialize config: {error}")))?,
         );
+        // An automatically detected CLI version participates in request identity.
+        for adapter in adapters.values() {
+            hasher.update([0]);
+            hasher.update(adapter.version().as_bytes());
+        }
         let revision = hex(&hasher.finalize());
 
         Ok(Self {
@@ -322,19 +479,12 @@ impl RuntimeConfig {
     /// Environment forwarded to a worker: the fixed baseline plus the
     /// configured name allowlist. Values are read at spawn time.
     pub fn child_env(&self) -> BTreeMap<String, String> {
-        let mut env = BTreeMap::new();
-        for name in BASE_ENV_ALLOWLIST
-            .iter()
-            .copied()
-            .chain(self.env_allowlist.iter().map(String::as_str))
-        {
-            if let Some(value) = std::env::var_os(name)
-                && let Some(value) = value.to_str()
-            {
-                env.insert(name.to_string(), value.to_string());
-            }
-        }
-        env
+        environment(
+            BASE_ENV_ALLOWLIST
+                .iter()
+                .copied()
+                .chain(self.env_allowlist.iter().map(String::as_str)),
+        )
     }
 
     /// The validated configuration file shape (health diagnostics only).
@@ -343,7 +493,21 @@ impl RuntimeConfig {
     }
 }
 
-fn read_config(path: &Path) -> Result<BridgeConfig, BridgeError> {
+pub(crate) fn probe_env() -> BTreeMap<String, String> {
+    environment(BASE_ENV_ALLOWLIST.iter().copied())
+}
+
+fn environment<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, String> {
+    names
+        .filter_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| (name.to_string(), value))
+        })
+        .collect()
+}
+
+pub(crate) fn read_config(path: &Path) -> Result<BridgeConfig, BridgeError> {
     let metadata = std::fs::metadata(path)
         .map_err(|error| BridgeError::config(format!("read config metadata: {error}")))?;
     if !metadata.is_file() {

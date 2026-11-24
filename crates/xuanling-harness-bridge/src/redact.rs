@@ -11,6 +11,7 @@ const MASK: &str = "[REDACTED]";
 
 /// Replaces configured secret values and a small set of well-known token
 /// shapes with [`MASK`].
+#[derive(Clone)]
 pub struct Redactor {
     secrets: Vec<String>,
     patterns: Vec<Regex>,
@@ -45,6 +46,14 @@ impl Redactor {
         .collect();
 
         Self { secrets, patterns }
+    }
+
+    pub(crate) fn with_secret(&self, value: &str) -> Self {
+        let mut redactor = self.clone();
+        if !value.is_empty() {
+            redactor.secrets.push(value.to_owned());
+        }
+        redactor
     }
 
     /// Return the redacted text and whether any replacement happened.

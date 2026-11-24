@@ -34,6 +34,13 @@ over stdio: stdout carries MCP framing only. Diagnostics go to stderr;
 still answers `harness_health`; every `harness_submit` then fails with
 `ADAPTER_UNAVAILABLE`.
 
+`harness-bridge doctor --config /absolute/path/to/bridge-config.json` prints JSON
+with configuration errors, measured CLI versions, declared-version matches,
+submission eligibility, and environment-variable presence. It runs the
+configured executables with `--version`, a three-second probe timeout, and the
+baseline environment. The exit code is `1` for an invalid configuration,
+probe failure, version mismatch or blocked worker.
+
 ## Configuration
 
 The configuration file is trusted input. It names executables, workspace roots
@@ -77,7 +84,6 @@ absolute path (and keep only the adapters you actually use).
   "adapters": {
     "codex": {
       "program": "/absolute/path/to/codex",
-      "version": "0.165.0",
       "sandbox": "read-only",
       "skip_git_repo_check": true
     },
@@ -89,13 +95,11 @@ absolute path (and keep only the adapters you actually use).
     },
     "dsh": {
       "program": "/absolute/path/to/dsh",
-      "version": "0.2.1",
       "profile": "headless"
     },
     "zcode": {
       "runner": "/absolute/path/to/node",
       "script": "/absolute/path/to/zcode.cjs",
-      "version": "0.17.0",
       "mode": "plan"
     }
   }
@@ -132,22 +136,50 @@ Field notes:
   `dontAsk`, `plan`; `bypassPermissions` is refused.
 - `sandbox` for Codex must be `read-only`, `workspace-write` or
   `danger-full-access`; `read-only` is the default.
+- Codex accepts a trusted `reasoning_effort` (`low`, `medium`, `high`, `xhigh`,
+  or `max`) and a `profile` name using ASCII letters, digits, `-` and `_`.
+  Codex CLI 0.171.0 layers `<name>.config.toml` over the base user config.
+  `ignore_user_config: true` skips Codex's base user config and is mutually
+  exclusive with `profile`. Skipping the base config also skips custom provider
+  definitions in that file. Codex still handles authentication natively.
+- `version` may be omitted to probe the executable at startup. A configured
+  `version` uses the declared value for compatibility without a startup probe.
+  `doctor` measures the installed version in both cases. ZCode version probes
+  invoke its configured runner with the configured script and `--version`.
 - `profile` for DSH must be `headless`.
 - `mode` for ZCode must be one of `build`, `edit`, `plan`, `guarded`; `yolo` is
   refused because it bypasses approvals.
 - Unknown fields are rejected (`deny_unknown_fields`). The config file is
   limited to 1 MiB.
 
+`workers` adds any number of named entries to the legacy `adapters` slots.
+Each entry has a `kind` (`codex`, `claude`, `dsh`, or `zcode`) and the same
+fields as that adapter. Worker IDs use ASCII letters, digits, `-` and `_`.
+The four legacy IDs are reserved for `adapters`. The `adapter` argument to
+`harness_submit` selects the ID, for example `codex-review`.
+
+For a Codex worker that needs the base config's custom provider, set
+`"profile": "bridge-review"` in its bridge configuration. The following
+`$CODEX_HOME/bridge-review.config.toml` disables the MCP server named `example`
+while retaining the provider settings.
+
+```toml
+[mcp_servers.example]
+enabled = false
+```
+
 ## MCP tools
 
-The public surface is exactly four tools. There is no status/list/events tool and
-no worker-side reply/approve/continue tool.
+Contract version 2 exposes six tools over MCP stdio. Existing single-turn
+clients can continue using health, submit, wait and cancel.
 
 | Tool | Parameters | Result |
 | --- | --- | --- |
-| `harness_health` | none (`{}`) | `instance_id`, `bridge_version`, `contract_version`, adapter diagnostics (`configured`, `compatible`, `version`, `non_interactive`, `needs_input`), limits, and capability flags |
-| `harness_submit` | `instance_id`, `request_id`, `adapter`, `workspace_id`, exactly one of `prompt` or `task_file`, optional `save_result` (default `false`), optional `deadline_at` (RFC3339, future) | `job_id`, `instance_id`, `status`, `accepted: true`, `reused` |
-| `harness_wait` | `job_id`, optional `wait_ms` | `state` (`pending` or `final`), `job_id`, `status`, `elapsed_ms` (this wait call's duration) for pending, and `result` (`FinalResult`) for final |
+| `harness_health` | none (`{}`) | `instance_id`, `bridge_version`, `contract_version`, four legacy `adapters`, configured `workers`, limits, and capability flags |
+| `harness_submit` | `instance_id`, `request_id`, `adapter`, `workspace_id`, exactly one of `prompt` or `task_file`, optional `continuable` and `save_result` (both default `false`), optional `deadline_at` or `deadline_ms` | `job_id`, `instance_id`, `status`, `accepted: true`, `reused`, `turn: 1`, `continuable` |
+| `harness_wait` | `job_id`, optional `wait_ms` | `pending` with activity, `turn_ready` or `needs_input` with `turn_result`, or `final` with `result` |
+| `harness_continue` | `job_id`, job-local `request_id`, `prompt` or `task_file`, optional per-turn deadline | The accepted turn number and reuse status |
+| `harness_finish` | `job_id` in `turn_ready` | The completed `FinalResult`, including cleanup and any report |
 | `harness_cancel` | `job_id` | `job_id`, `cancelled`, `result` (`FinalResult`) |
 
 A `FinalResult` carries `job_id`, `instance_id`, `request_id`, `harness`,
@@ -156,19 +188,57 @@ A `FinalResult` carries `job_id`, `instance_id`, `request_id`, `harness`,
 (`confirmed`/`detail`), `report_path`, `report_error`, `started_at` and
 `finished_at`.
 
-`harness_wait` waits for the job's terminal result. `wait_ms` bounds that single
-tool call only; when the window ends the response is a minimal `pending`, the
-job keeps running, and the controller may call `harness_wait` again. Cancelling
-or ending the wait RPC never stops the worker. Only `harness_cancel` (or an
-explicit `deadline_at`, bridge shutdown, or the native terminal state) ends a
-job.
+`duration_ms` measures execution time. A multi-turn final result sums the
+executed turns and excludes time spent suspended. `usage` contains the counters
+available for that worker and turn. Codex 0.171.0 resume reports session totals,
+so the bridge takes differences between consecutive samples from the same session.
+DSH reports per-step usage. ZCode reports per-run `usage`. Missing counters stay
+unknown.
+
+`harness_health.workers` reports each worker's static eligibility and policies.
+`submittable` applies to single-turn calls. `continuable` applies to multi-turn
+calls. `session_policy` and `continuation_session_policy` distinguish `disabled`,
+`isolated_temporary` and `unsupported`.
+
+### Multi-turn workflow
+
+1. Call `harness_health`. Pick a worker with `continuable: true` and use the
+   returned `instance_id` in `harness_submit` with `continuable: true`.
+2. Call `harness_wait`. `turn_ready` returns the latest answer in
+   `turn_result.worker_output`. `needs_input` can carry a question. Both states
+   have already returned the worker slot, so another worker can review the
+   answer even at `max_active_jobs: 1`.
+3. Send just the follow-up in `harness_continue` and wait for the next result.
+   Each turn has its own optional deadline. Repeating the same `request_id` and
+   input reuses the accepted turn. Changing that input yields `REQUEST_CONFLICT`.
+   When another worker holds the slot, `BUSY` leaves the original job suspended
+   and the follow-up eligible for retry.
+4. Call `harness_finish` from `turn_ready` or `harness_cancel` to close the job.
+   The final result includes the current selected output when available. A job
+   with `save_result: true` publishes its Markdown report at terminal settlement.
+
+A DSH controller can ask its worker to return exactly
+`{"type":"harness_bridge.question","question":"Which target should I use?"}`
+when a decision is required. A successful native turn containing that envelope
+enters `needs_input` and accepts the answer through `harness_continue`. A native
+`blocked` reason settles as terminal `NEEDS_INPUT`.
+
+`wait_ms` bounds the current `harness_wait` call. The window can expire with
+`pending`, and the controller can call wait again. Ending or cancelling a wait
+keeps the job running.
+
+A pending response reports `elapsed_ms` for that wait call. It can also report
+`job_elapsed_ms` since the job entered `running`, `last_activity_age_ms` since
+stdout or stderr was last observed, and `protocol_events_seen` for parsed Codex
+event envelopes. The counters reflect worker output and do not assess model
+progress or define an idle timeout.
 
 Domain failures are returned as structured tool errors with a stable `code` and
 a safe `message` (`INVALID_REQUEST`, `INSTANCE_CHANGED`, `REQUEST_CONFLICT`,
 `BUSY`, `MEMORY_CAPACITY`, `PATH_OUTSIDE_ROOT`, `TASK_READ_FAILED`,
-`ADAPTER_UNAVAILABLE`, `INCOMPATIBLE_CLI`, `AUTH_REQUIRED`, `RATE_LIMIT`,
+`ADAPTER_UNAVAILABLE`, `NATIVE_SESSION_PERSISTENCE_UNSUPPORTED`, `INCOMPATIBLE_CLI`, `AUTH_REQUIRED`, `RATE_LIMIT`,
 `WORKER_FAILED`, `NEEDS_INPUT`, `STREAM_INCOMPLETE`, `SPAWN_FAILED`,
-`CLEANUP_UNCONFIRMED`, `JOB_NOT_FOUND`, `JOB_CONTEXT_LOST`, `RESULT_TOO_LARGE`,
+`CLEANUP_UNCONFIRMED`, `JOB_NOT_FOUND`, `JOB_CONTEXT_LOST`, `INVALID_JOB_PHASE`, `RESULT_TOO_LARGE`,
 `REPORT_WRITE_FAILED`, `CONFIG_INVALID`, `DEADLINE_EXCEEDED`, `INTERRUPTED`).
 Unknown tools and malformed arguments are MCP `-32602` protocol errors.
 
@@ -179,7 +249,7 @@ Unknown tools and malformed arguments are MCP `-32602` protocol errors.
 | `completed` | The worker produced a native success terminal event, a non-empty final answer and a consistent exit status |
 | `failed` | A native failure, spawn failure, execution failure, or a stream that could not be classified as success; inspect `error` and `output_complete` |
 | `cancelled` | `harness_cancel` settled the job before completion |
-| `timed_out` | Only an explicit `deadline_at` was reached |
+| `timed_out` | An explicit task deadline was reached |
 | `needs_input` | The adapter recognized a native request for approval or input; the bridge does not answer it |
 | `interrupted` | Bridge shutdown or an internal supervisor termination |
 
@@ -208,8 +278,10 @@ not replay it.
 
 ## No default deadline and no consumption budget
 
-- There is no default task deadline. A job runs until its native terminal state,
-  an explicit `deadline_at`, `harness_cancel`, or bridge shutdown.
+- There is no default task deadline. `deadline_at` is a future RFC3339 time.
+  `deadline_ms` is a positive interval from task acceptance measured on the
+  monotonic clock. They are mutually exclusive. Retrying an identical
+  `request_id` does not extend the original deadline.
 - `wait_ms` limits one wait RPC; it is not a task timeout.
 - The bridge injects no `--max-budget-usd` or token/amount budget. Cleanup,
   drain and wait constants are internal bounds, not task limits.
@@ -227,7 +299,7 @@ file:
   and an existing file is never overwritten.
 - Header: `format_version: 1`, job/adapter/status fields, timestamps,
   `exit_code`, `output_complete`, `redacted`, `cleanup_confirmed` and
-  `report_is_data: true`.
+  `report_is_data: true`. Optional `duration_ms` and `usage` mirror the result.
 - Body: the worker's final answer plus, when applicable, a short failure and
   delivery diagnostic.
 - Publication is atomic: write a temporary file with `create_new`, flush/sync,
@@ -240,19 +312,30 @@ file:
 
 ## Native worker sessions
 
-Native worker session/transcript persistence is disabled independently of
-`save_result`. Codex receives `--ephemeral`; Claude Code receives
-`--no-session-persistence`. Neither flag is configurable through a task.
-`harness_health.adapters[].native_session_persistence_disabled` describes
-this policy for each invocation. DSH and ZCode currently report false and
-reject task submission with `NATIVE_SESSION_PERSISTENCE_UNSUPPORTED` before
-acceptance/spawn, because no verified suppression exists in their current
-adapter invocation. Their protocol collectors remain available for fixtures.
+The bridge keeps only in-memory job state. In supported multi-turn modes,
+the native worker owns its transcript under a private, per-job temporary
+directory. A suspended `turn_result.cleanup` describes the current process
+tree. A terminal `cleanup` also confirms removal of the private directory.
+Finish, cancel, failure, timeout and orderly shutdown all settle the job.
+A host crash or `SIGKILL` can leave native files behind. Restart creates a new
+instance and waiting on an old job returns `JOB_CONTEXT_LOST`.
 
-The policy covers native sessions/transcripts. Worker authentication,
-product caches and legitimate task source/output writes retain their native
-behavior. The policy does not claim zero disk writes. Older native captures
-below predate this policy and do not prove its live behavior.
+The following isolation modes were validated with the native CLI on macOS arm64
+using loopback providers. Other targets retain the legacy Codex and Claude
+single-turn modes.
+
+| Worker | Single turn | Continuation |
+| --- | --- | --- |
+| Codex `0.171.0` with `ignore_user_config: true` | `--ephemeral`, with private HOME and CODEX_HOME | Private HOME and CODEX_HOME, plugins disabled, exact `exec resume` UUID |
+| Claude Code | `--no-session-persistence` | Unsupported |
+| DSH `0.2.2-rc.5` headless | Private DSH home with transcript, query and projection plugins disabled | Private transcript root and exact `--session-id` |
+| ZCode `0.18.0` | Native session DB, storage and logs scoped to the Job | Same private storage with exact `--resume` |
+
+Codex's isolated mode needs provider credentials through an explicit allowlist
+such as `OPENAI_API_KEY`. Trusted `api_base_url` can point at an
+OpenAI-compatible Responses endpoint. The legacy Codex single-turn mode can load
+its existing user configuration. Use the isolated mode when a Codex controller
+also registers this bridge in its own MCP configuration.
 
 The local [DSH adapter](../../integrations/deepseek-harness/xuanling-harness/README.md)
 provides a standard one-shot subagent provider and blocking `harness_run`
@@ -270,8 +353,8 @@ checkout:
 | DSH | `0.2.1` | `0.2.0` | Captured missing-credential turn only |
 | ZCode | `0.17.0` | `0.17.0` | Captured business-error stderr; live success verified with a personal BigModel coding-plan API-key provider |
 
-Historical Codex and ZCode captures show successful runs before the native
-session policy above. They are not fresh acceptance of the current invocation.
+The captures in this table describe historical invocations. The isolation
+matrix above lists the versions exercised through the current native path.
 The historical ZCode route needs both
 provider-config variables above forwarded, and the headless CLI must resolve a
 **personal API-key provider** for the BigModel coding plan (for example
@@ -279,11 +362,8 @@ provider-config variables above forwarded, and the headless CLI must resolve a
 model `GLM-5.3-Flash`). The account-provider `defaultModelSelection`
 (`account:bigmodel-individual-coding-plan`) is not resolved by the headless
 path and falls back to the first personal provider. The bridge does not select
-or override the model/provider. Current DSH and ZCode launches are blocked by
-the native session policy. Claude live execution is not included in the
-current acceptance. Controller-host journeys (Codex, Claude Code, DSH, ZCode,
-Trae) are W3 work and have not been executed; the files under
-[`integrations/`](integrations/) are configuration syntax only.
+or override the model/provider. The native session policy above determines whether the configured DSH or ZCode
+version can launch.
 
 ## Limitations
 
@@ -292,14 +372,13 @@ Trae) are W3 work and have not been executed; the files under
   (`JOB_CONTEXT_LOST` / `INSTANCE_CHANGED`) and never re-runs them.
 - **No cross-instance deduplication.** Two bridge processes can run the same
   `request_id`; coordination across instances is the controller's job.
-- **No process logs.** The bridge returns the final answer and a bounded failure
-  diagnostic only. It does not expose stdout/stderr streams, thinking, token
-  deltas, tool-call timelines, phase events or periodic progress.
-- **No approval proxying or steering.** The bridge cannot approve a worker
-  prompt, answer a question, send a follow-up message or change the worker's
-  model/permission policy mid-run. A worker that needs input yields
-  `NEEDS_INPUT` (when the adapter recognizes it) or a native failure; native
-  permission modes govern the worker.
+- **No process logs.** The result contains the final answer, a bounded failure
+  diagnostic and numeric metadata. The bridge does not expose stdout/stderr
+  streams, thinking, token deltas, tool-call timelines or phase events.
+- **Worker permissions.** The native CLI applies its permission policy.
+  `harness_continue` accepts follow-ups between turns when the job is suspended.
+  DSH's answerable question envelope yields `needs_input`. A recognized native
+  approval block settles the job as `NEEDS_INPUT`.
 - **Worker final answers are not verified facts.** `completed` means the native
   run succeeded and a final answer was extracted. Claims inside that answer
   (for example "tests passed") are the worker's statements; the bridge does not

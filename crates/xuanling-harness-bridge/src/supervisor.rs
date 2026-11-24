@@ -2,7 +2,7 @@
 //! terminal settlement and optional report publication.
 //!
 //! There is no default task deadline and no consumption budget. Only an
-//! explicit `deadline_at`, an explicit cancel, a real native terminal state or
+//! explicit task deadline, an explicit cancel, a real native terminal state or
 //! bridge shutdown ends a job.
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use xuanling_toolkit::process::containment::{self, ProcessTree};
 
-use crate::adapters::Adapter;
+use crate::adapters::{Adapter, TurnContext};
 use crate::cleanup;
 use crate::collector::{Collected, Limits, RunOutcome, truncate_text};
 use crate::config::RuntimeConfig;
@@ -23,7 +23,7 @@ use crate::redact::Redactor;
 use crate::report::{self, ReportInput};
 use crate::task::timestamp;
 
-/// Supervise one accepted job to a terminal result.
+/// Supervise one accepted turn until it suspends or the job settles.
 pub async fn run(
     registry: Arc<Registry>,
     job: Arc<Job>,
@@ -32,6 +32,18 @@ pub async fn run(
 ) {
     let config = registry.config.clone();
     let started_at = OffsetDateTime::now_utc();
+    let redactor = match job
+        .scratch
+        .as_ref()
+        .and_then(|scratch| scratch.path().to_str())
+    {
+        Some(path) => Arc::new(redactor.with_secret(path)),
+        None => redactor,
+    };
+    let redactor = match job.resume_id.as_ref() {
+        Some(id) => Arc::new(redactor.with_secret(id.as_str())),
+        None => redactor,
+    };
     let mut guard = SettleGuard::new(registry, job.clone(), adapter.clone(), redactor, started_at);
 
     if job.cancel.is_cancelled() {
@@ -62,7 +74,24 @@ pub async fn run(
         max_protocol_bytes: config.max_protocol_bytes,
     };
 
-    let plan = match adapter.plan(&job.task) {
+    if job
+        .scratch
+        .as_ref()
+        .is_some_and(|scratch| scratch.validate().is_err())
+    {
+        guard.settle(Settlement::failed(
+            ErrorCode::SpawnFailed,
+            "private worker directory is no longer owned by this job",
+            confirmed_cleanup(),
+        ));
+        return;
+    }
+    let turn = TurnContext {
+        continuable: job.continuable,
+        scratch_dir: job.scratch.as_ref().map(|scratch| scratch.path()),
+        resume_id: job.resume_id.as_ref(),
+    };
+    let plan = match adapter.plan_turn(&job.task, &turn) {
         Ok(plan) => plan,
         Err(error) => {
             let settlement = Settlement::failed(error.code, error.message, confirmed_cleanup());
@@ -87,6 +116,14 @@ pub async fn run(
         command.env(name, value);
     }
     containment::configure(&mut command);
+
+    let deadline = job
+        .relative_deadline
+        .map(tokio::time::Instant::from_std)
+        .or_else(|| tokio_deadline(job.task.deadline_time()));
+    if deadline.is_some_and(|deadline| deadline <= tokio::time::Instant::now()) {
+        job.request_cancel(CancelReason::Deadline);
+    }
 
     // Close the window between the initial check and the spawn: an explicit
     // pre-spawn cancel must not start a worker.
@@ -154,8 +191,7 @@ pub async fn run(
         .take()
         .map(|stderr| tokio::spawn(pump(stderr, err_tx)));
 
-    let mut collector = adapter.collector(limits);
-    let deadline = tokio_deadline(job.task.deadline_time());
+    let mut collector = adapter.collector_for_turn(limits, job.continuable);
     let wait = child.wait();
     tokio::pin!(wait);
 
@@ -202,13 +238,19 @@ pub async fn run(
             }
             chunk = out_rx.recv(), if stdout_open => {
                 match chunk {
-                    Some(chunk) => collector.on_stdout(&chunk),
+                    Some(chunk) => {
+                        collector.on_stdout(&chunk);
+                        job.observe_output(collector.protocol_events_seen());
+                    }
                     None => stdout_open = false,
                 }
             }
             chunk = err_rx.recv(), if stderr_open => {
                 match chunk {
-                    Some(chunk) => collector.on_stderr(&chunk),
+                    Some(chunk) => {
+                        collector.on_stderr(&chunk);
+                        job.observe_output(collector.protocol_events_seen());
+                    }
                     None => stderr_open = false,
                 }
             }
@@ -231,7 +273,7 @@ pub async fn run(
     }
 
     let exit_code = exit_status.and_then(|status| status.code());
-    let mut collected = collector.finish_redacted(exit_code, &config.redactor);
+    let mut collected = collector.finish_redacted(exit_code, &guard.redactor);
     if wait_failed {
         collected = Collected {
             outcome: RunOutcome::Failed {
@@ -297,23 +339,27 @@ pub async fn run(
         }
     };
 
-    guard.settle(Settlement {
-        status,
-        error,
-        final_text: collected.final_text,
-        output_complete: collected.output_complete,
-        cleanup,
-        protocol_incomplete: collected.protocol_incomplete,
-        exit_code,
-        delivery_note,
-        redacted: collected.redacted,
-    });
+    guard.settle_native(
+        Settlement {
+            status,
+            error,
+            final_text: collected.final_text,
+            output_complete: collected.output_complete,
+            cleanup,
+            protocol_incomplete: collected.protocol_incomplete,
+            exit_code,
+            delivery_note,
+            redacted: collected.redacted,
+            usage: collected.usage,
+        },
+        collected.continuation,
+    );
 }
 
 /// Publish one terminal Markdown result when the accepted task requested it.
 /// Every settlement path uses this helper, including spawn/containment failures
 /// and a cancel that wins before the worker starts.
-fn publish_report(job: &Job, config: &RuntimeConfig, result: &mut FinalResult) {
+pub(crate) fn publish_report(job: &Job, config: &RuntimeConfig, result: &mut FinalResult) {
     if !job.task.save_result {
         return;
     }
@@ -328,6 +374,8 @@ fn publish_report(job: &Job, config: &RuntimeConfig, result: &mut FinalResult) {
         status: result.status,
         started_at: &result.started_at,
         finished_at: &result.finished_at,
+        duration_ms: result.duration_ms,
+        usage: result.usage.as_ref(),
         exit_code: result.exit_code,
         output_complete: result.output_complete,
         redacted: result.redacted,
@@ -349,7 +397,7 @@ fn publish_report(job: &Job, config: &RuntimeConfig, result: &mut FinalResult) {
     }
 }
 
-fn cancel_status(reason: Option<CancelReason>) -> TerminalStatus {
+pub(crate) fn cancel_status(reason: Option<CancelReason>) -> TerminalStatus {
     match reason {
         Some(CancelReason::User) => TerminalStatus::Cancelled,
         Some(CancelReason::Deadline) => TerminalStatus::TimedOut,
@@ -358,12 +406,12 @@ fn cancel_status(reason: Option<CancelReason>) -> TerminalStatus {
     }
 }
 
-fn cancel_error(reason: Option<CancelReason>) -> Option<ResultError> {
+pub(crate) fn cancel_error(reason: Option<CancelReason>) -> Option<ResultError> {
     match reason {
         Some(CancelReason::User) => None,
         Some(CancelReason::Deadline) => Some(ResultError {
             code: ErrorCode::DeadlineExceeded.as_str().to_string(),
-            message: "explicit deadline_at reached".to_string(),
+            message: "explicit task deadline reached".to_string(),
         }),
         Some(CancelReason::Shutdown) | None => Some(ResultError {
             code: ErrorCode::Interrupted.as_str().to_string(),
@@ -384,6 +432,7 @@ struct Settlement {
     exit_code: Option<i32>,
     delivery_note: Option<String>,
     redacted: bool,
+    usage: Option<crate::collector::NativeUsage>,
 }
 
 impl Settlement {
@@ -398,6 +447,7 @@ impl Settlement {
             exit_code: None,
             delivery_note: None,
             redacted: false,
+            usage: None,
         }
     }
 
@@ -505,6 +555,8 @@ fn settle_result(
         report_error: None,
         started_at: timestamp(started_at),
         finished_at: timestamp(OffsetDateTime::now_utc()),
+        duration_ms: Some(job.duration_ms()),
+        usage: settlement.usage,
     }
 }
 
@@ -572,16 +624,35 @@ impl SettleGuard {
     }
 
     fn settle(&mut self, settlement: Settlement) {
-        let mut result = settle_result(
+        self.settle_native(settlement, None);
+    }
+
+    fn settle_native(
+        &mut self,
+        settlement: Settlement,
+        continuation: Option<crate::collector::Continuation>,
+    ) {
+        let private_redactor = continuation
+            .as_ref()
+            .map(|continuation| &continuation.session_id)
+            .filter(|id| self.job.resume_id.as_ref() != Some(*id))
+            .map(|id| self.redactor.with_secret(id.as_str()));
+        let result = settle_result(
             &self.job,
             &self.registry.config,
             self.adapter.as_ref(),
-            &self.redactor,
+            private_redactor.as_ref().unwrap_or(&self.redactor),
             self.started_at,
             settlement,
         );
-        publish_report(&self.job, &self.registry.config, &mut result);
-        self.registry.settle(&self.job, result);
+        let answerable = continuation.as_ref().is_some_and(|state| state.answerable);
+        self.registry.settle(
+            &self.job,
+            result,
+            continuation.map(|state| state.session_id),
+            answerable,
+            self.adapter.cumulative_resume_usage(),
+        );
         self.settled = true;
     }
 }
@@ -605,6 +676,12 @@ impl Drop for SettleGuard {
                 },
             ),
         );
-        self.registry.settle(&self.job, result);
+        self.registry.settle(
+            &self.job,
+            result,
+            None,
+            false,
+            self.adapter.cumulative_resume_usage(),
+        );
     }
 }

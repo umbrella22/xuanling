@@ -5,8 +5,7 @@
 DeepSeek Harness (DSH) is a controller here. DSH does not use an `mcpServers`
 JSON file; it mounts MCP servers as `@deepseek-ai/dsh-mcp-client` rows in the
 selected Cordis profile. A worker is selected by `harness_submit.adapter` (for
-example `codex`). DSH and ZCode worker submission currently rejects because
-their native session persistence cannot be disabled by a verified invocation.
+example `codex`). The supported DSH and ZCode worker modes are listed in the [bridge README](../README.md#native-worker-sessions).
 DSH as controller can use the local
 [thin adapter](../../../integrations/deepseek-harness/xuanling-harness/README.md)
 for standard subagents and a blocking Blueprint tool. Build the bridge with
