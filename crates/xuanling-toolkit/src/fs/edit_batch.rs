@@ -136,6 +136,8 @@ pub fn fs_edit_batch(
             access,
             "fs.edit_batch",
         )?;
+        super::require_regular_file(&path, "fs.edit_batch")
+            .map_err(|error| indexed_error(error, file_index, None))?;
         let before_bytes = std::fs::read(&path).map_err(|error| {
             indexed_error(
                 map_io_error(&error, "fs.edit_batch", &path),

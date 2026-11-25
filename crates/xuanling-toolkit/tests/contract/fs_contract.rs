@@ -157,3 +157,145 @@ fn atomic_rewrites_preserve_permission_bits() {
         "temp files left behind: {leftovers:?}"
     );
 }
+
+/// Back-merged from xl-tools (native fs `require_regular`): a FIFO must be
+/// rejected before it is opened. Without the guard, opening it for reading
+/// blocks until a writer appears, so each call runs on a helper thread with a
+/// deadline instead of hanging the test binary.
+#[cfg(unix)]
+#[test]
+fn fifo_targets_are_rejected_before_open() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use xuanling_toolkit::ToolErrorCode;
+    use xuanling_toolkit::fs::{
+        FsEditRequest, FsHashRequest, FsWriteTextRequest, WriteMode, fs_edit, fs_hash,
+        fs_write_text, read_text,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let root = dir.path().to_path_buf();
+    let ctx = move || {
+        InvocationContext::new(
+            PathContext::new(&root),
+            xuanling_toolkit::FilesystemScope::workspace(&root).unwrap(),
+            crate::support::state(),
+        )
+    };
+    type Call = Box<dyn FnOnce(InvocationContext) -> Option<ToolErrorCode> + Send>;
+    let calls: Vec<(&str, Call)> = vec![
+        (
+            "read_text",
+            Box::new(|ctx| {
+                read_text(
+                    &ctx,
+                    &FsReadTextRequest {
+                        path: "pipe".to_string(),
+                        base_dir: None,
+                        start_line: None,
+                        end_line: None,
+                        include_sha256: false,
+                        known_sha256: None,
+                        format: xuanling_toolkit::fs::TextReadFormat::Raw,
+                        max_bytes: None,
+                        resume: None,
+                    },
+                )
+                .err()
+                .map(|e| e.code)
+            }),
+        ),
+        (
+            "fs_hash",
+            Box::new(|ctx| {
+                fs_hash(
+                    &ctx,
+                    &FsHashRequest {
+                        path: "pipe".to_string(),
+                        base_dir: None,
+                        algorithm: "sha256".to_string(),
+                    },
+                )
+                .err()
+                .map(|e| e.code)
+            }),
+        ),
+        (
+            "fs_edit",
+            Box::new(|ctx| {
+                fs_edit(
+                    &ctx,
+                    &FsEditRequest {
+                        path: "pipe".to_string(),
+                        old: "x".to_string(),
+                        new: "y".to_string(),
+                        replace_all: false,
+                        base_dir: None,
+                        expected_sha256: None,
+                        dry_run: false,
+                        reversible: false,
+                        include_diff: false,
+                    },
+                )
+                .err()
+                .map(|e| e.code)
+            }),
+        ),
+        (
+            "fs_write_text",
+            Box::new(|ctx| {
+                fs_write_text(
+                    &ctx,
+                    &FsWriteTextRequest {
+                        path: "pipe".to_string(),
+                        base_dir: None,
+                        content: "y".to_string(),
+                        mode: WriteMode::Overwrite,
+                        create_parents: false,
+                        expected_sha256: None,
+                        newline_mode: Default::default(),
+                    },
+                )
+                .err()
+                .map(|e| e.code)
+            }),
+        ),
+    ];
+    for (name, call) in calls {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx();
+        std::thread::spawn(move || {
+            let _ = tx.send(call(ctx));
+        });
+        let code = rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{name} blocked on a FIFO"));
+        assert_eq!(code, Some(ToolErrorCode::Unsupported), "{name}");
+    }
+    // Release any thread still blocked in open() (only without the guard).
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo);
+    }
+    {
+        use std::os::unix::fs::FileTypeExt;
+        assert!(
+            std::fs::symlink_metadata(&fifo)
+                .unwrap()
+                .file_type()
+                .is_fifo(),
+            "the FIFO itself must not be replaced"
+        );
+    }
+}

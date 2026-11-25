@@ -136,6 +136,7 @@ pub fn read_text(
         PathAccess::Read,
         "fs.read_text",
     )?;
+    super::require_regular_file(&path, "fs.read_text")?;
     let mut file =
         std::fs::File::open(&path).map_err(|e| map_io_error(&e, "fs.read_text", &path))?;
     let meta = file
@@ -1083,6 +1084,7 @@ pub fn read_bytes(
         PathAccess::Read,
         "fs.read_bytes",
     )?;
+    super::require_regular_file(&path, "fs.read_bytes")?;
     let mut file =
         std::fs::File::open(&path).map_err(|e| map_io_error(&e, "fs.read_bytes", &path))?;
     let meta = file
@@ -1266,6 +1268,7 @@ pub fn fs_hash(ctx: &InvocationContext, req: &FsHashRequest) -> Result<FsHashRes
         PathAccess::Read,
         "fs.hash",
     )?;
+    super::require_regular_file(&path, "fs.hash")?;
     let bytes = std::fs::read(&path).map_err(|e| map_io_error(&e, "fs.hash", &path))?;
     Ok(FsHashResult {
         algorithm: "sha256".to_string(),

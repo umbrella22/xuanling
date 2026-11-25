@@ -94,6 +94,35 @@ pub(crate) fn map_io_error(e: &std::io::Error, operation: &str, path: &Path) -> 
         .with_raw_os_error(e.raw_os_error())
 }
 
+/// Reject a target that is not a regular file BEFORE it is opened.
+///
+/// Opening a FIFO for reading blocks until a writer appears (forever, for an
+/// agent tool), and character devices such as `/dev/zero` never reach EOF.
+/// Directories keep their established `is_directory` code; every other
+/// non-regular kind (FIFO, socket, device) is `unsupported`. Follows
+/// symlinks: a link to a regular file is a regular file.
+pub(crate) fn require_regular_file(path: &Path, operation: &str) -> Result<(), ToolError> {
+    let metadata = std::fs::metadata(path).map_err(|e| map_io_error(&e, operation, path))?;
+    if metadata.is_dir() {
+        return Err(ToolError::new(
+            ToolErrorCode::IsDirectory,
+            operation,
+            "target is a directory",
+        )
+        .with_path(path.to_string_lossy()));
+    }
+    if !metadata.is_file() {
+        return Err(ToolError::new(
+            ToolErrorCode::Unsupported,
+            operation,
+            "target is not a regular file (FIFO, socket or device)",
+        )
+        .with_path(path.to_string_lossy())
+        .with_details(serde_json::json!({ "reason": "not_regular_file" })));
+    }
+    Ok(())
+}
+
 /// SHA-256 of a byte slice, lowercased hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
