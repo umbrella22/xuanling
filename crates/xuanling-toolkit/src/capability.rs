@@ -353,6 +353,22 @@ impl WorkspaceScope {
         if !self.contained_in(&containment_path, access) {
             return Err(self.outside_error(candidate, access, operation, "path_outside_workspace"));
         }
+        // `absolute_path` rebuilds the locator from components, which drops a
+        // trailing separator or `.`. That suffix asserts "this is a
+        // directory"; erasing it would let `file/` open the regular file in
+        // workspace mode while the OS (and unrestricted mode) report ENOTDIR.
+        // macOS `canonicalize` also accepts `file/`, so check explicitly.
+        if asserts_directory(candidate)
+            && std::fs::metadata(&containment_path).is_ok_and(|metadata| !metadata.is_dir())
+        {
+            return Err(ToolError::new(
+                ToolErrorCode::NotDirectory,
+                operation,
+                "a trailing separator requires a directory",
+            )
+            .with_path(candidate.to_string_lossy())
+            .with_details(json!({ "reason": "trailing_separator_not_directory" })));
+        }
         if access.requires_mutation_check() {
             self.reject_symlink_components(&absolute, candidate, access, operation, false)?;
         }
@@ -772,6 +788,17 @@ fn normalize_entry_symlink_locator(candidate: &Path) -> PathBuf {
         Ok(metadata) if metadata.file_type().is_symlink() => suffix_free,
         _ => candidate.to_path_buf(),
     }
+}
+
+/// Whether the caller's spelling ends in a directory assertion (`x/`, `x//`,
+/// `x/.`) that `Path::components` would silently discard.
+fn asserts_directory(candidate: &Path) -> bool {
+    let spelled = candidate.to_string_lossy();
+    let is_separator = |c: char| c == '/' || std::path::is_separator(c);
+    let trimmed = spelled
+        .strip_suffix('.')
+        .filter(|rest| rest.ends_with(is_separator));
+    spelled.ends_with(is_separator) || trimmed.is_some()
 }
 
 fn entry_suffix_free(candidate: &Path) -> Option<PathBuf> {

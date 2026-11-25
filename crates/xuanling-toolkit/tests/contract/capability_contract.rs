@@ -1874,3 +1874,75 @@ async fn read_only_scope_without_write_roots_rejects_writes_and_process_cwd() {
     .expect_err("read-only deployment must reject the implied process cwd");
     assert_eq!(run_error.code, ToolErrorCode::OutsideCapability);
 }
+
+/// Back-merged from xl-tools (native path scope): a directory-asserting
+/// suffix on a regular file must fail with `not_directory` in workspace mode
+/// exactly as it does in unrestricted mode, instead of being normalized away
+/// and opening the file (macOS `canonicalize` accepts `file/`).
+#[test]
+fn workspace_scope_keeps_trailing_separator_directory_assertion() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    std::fs::write(workspace.path().join("file"), "x").expect("file fixture");
+    std::fs::create_dir(workspace.path().join("dir")).expect("dir fixture");
+    for ctx in [
+        contained(workspace.path()),
+        InvocationContext::new(
+            PathContext::new(workspace.path()),
+            FilesystemScope::Unrestricted,
+            crate::support::state(),
+        ),
+    ] {
+        for locator in ["file/", "file//", "file/.", "file/.."] {
+            let error = read_text(
+                &ctx,
+                &FsReadTextRequest {
+                    path: locator.to_string(),
+                    base_dir: None,
+                    start_line: None,
+                    end_line: None,
+                    include_sha256: false,
+                    known_sha256: None,
+                    format: xuanling_toolkit::fs::TextReadFormat::Raw,
+                    max_bytes: None,
+                    resume: None,
+                },
+            )
+            .expect_err(locator);
+            assert_eq!(
+                error.code,
+                ToolErrorCode::NotDirectory,
+                "{locator}: {error:?}"
+            );
+            let error = fs_stat(
+                &ctx,
+                &FsStatRequest {
+                    path: locator.to_string(),
+                    base_dir: None,
+                    follow_symlinks: true,
+                },
+            )
+            .expect_err(locator);
+            assert_eq!(
+                error.code,
+                ToolErrorCode::NotDirectory,
+                "{locator}: {error:?}"
+            );
+        }
+        for locator in ["dir/", "dir//", "dir/."] {
+            let stat = fs_stat(
+                &ctx,
+                &FsStatRequest {
+                    path: locator.to_string(),
+                    base_dir: None,
+                    follow_symlinks: true,
+                },
+            )
+            .expect(locator);
+            assert_eq!(
+                stat.kind,
+                xuanling_toolkit::fs::EntryKind::Directory,
+                "{locator}"
+            );
+        }
+    }
+}
