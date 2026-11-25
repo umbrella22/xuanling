@@ -5,7 +5,6 @@
 //! fails `already_exists` when the file exists; `mode=overwrite` replaces.
 //! `fs_replace_text` does single/multi replace with preimage hashing.
 
-use std::io::Write;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -235,23 +234,9 @@ fn normalize_newlines(content: &str, mode: NewlineMode, existed: bool, path: &Pa
     }
 }
 
-/// Write `bytes` to a temp file in the same directory as `target`, then
-/// atomically rename over `target`. On Windows this is still a single rename
-/// (atomic on the same volume).
+/// Single atomic-write implementation shared with edits and ChangeSets.
 fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = target.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(".xuanling-tmp-{}", uuid::Uuid::now_v7().simple()));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    // rename-over-existing is atomic on POSIX same-fs and on Win32 same-volume.
-    std::fs::rename(&tmp, target).inspect_err(|_| {
-        // Clean up the temp file on failure.
-        let _ = std::fs::remove_file(&tmp);
-    })?;
-    Ok(())
+    super::atomic_write_file(target, bytes)
 }
 
 // ---------------------------------------------------------------------------

@@ -127,18 +127,47 @@ pub fn sha256_hex_pub(bytes: &[u8]) -> String {
 
 /// Atomic write (temp file in same dir + fsync + rename). Re-exported for
 /// cross-module callers (e.g. ChangeSet rollback restores before-bytes).
+///
+/// When `target` already exists its permission bits are carried over to the
+/// replacement, so rewriting an executable script keeps `+x` and a `0600`
+/// file is never republished with the process umask default. The temp file
+/// is opened with `create_new` and, on Unix, the parent directory is fsynced
+/// after the rename (best effort: the rename has already been applied, so a
+/// directory-sync failure is not reported as a failed write).
 pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let dir = target.parent().unwrap_or_else(|| Path::new("."));
+    let dir = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let permissions = match std::fs::metadata(target) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     let tmp = dir.join(format!(".xuanling-tmp-{}", uuid::Uuid::now_v7().simple()));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
+    let staged = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        if let Some(permissions) = permissions {
+            f.set_permissions(permissions)?;
+        }
+        f.sync_all()
+    })();
+    if let Err(error) = staged {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
     }
     std::fs::rename(&tmp, target).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
+    #[cfg(unix)]
+    {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
     Ok(())
 }
 

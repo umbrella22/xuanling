@@ -74,3 +74,86 @@ fn fs_search_without_limit_returns_all_matches() {
         "search must return every match when limit is absent"
     );
 }
+
+/// Back-merged from xl-tools (native fs edit): replacing a file through the
+/// atomic temp+rename path must keep the target's permission bits.
+#[cfg(unix)]
+#[test]
+fn atomic_rewrites_preserve_permission_bits() {
+    use std::os::unix::fs::PermissionsExt;
+    use xuanling_toolkit::fs::{
+        FsEditRequest, FsWriteTextRequest, WriteMode, fs_edit, fs_write_text,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = InvocationContext::new(
+        PathContext::new(dir.path()),
+        xuanling_toolkit::FilesystemScope::workspace(dir.path()).unwrap(),
+        crate::support::state(),
+    );
+    let mode_of = |name: &str| {
+        std::fs::metadata(dir.path().join(name))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+
+    let script = dir.path().join("run.sh");
+    std::fs::write(&script, "echo before\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o751)).unwrap();
+    fs_edit(
+        &ctx,
+        &FsEditRequest {
+            path: "run.sh".to_string(),
+            old: "before".to_string(),
+            new: "after".to_string(),
+            replace_all: false,
+            base_dir: None,
+            expected_sha256: None,
+            dry_run: false,
+            reversible: false,
+            include_diff: false,
+        },
+    )
+    .expect("edit");
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), "echo after\n");
+    assert_eq!(mode_of("run.sh"), 0o751, "fs_edit must keep the mode");
+
+    let private_file = dir.path().join("private.txt");
+    std::fs::write(&private_file, "old").unwrap();
+    std::fs::set_permissions(&private_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    fs_write_text(
+        &ctx,
+        &FsWriteTextRequest {
+            path: "private.txt".to_string(),
+            base_dir: None,
+            content: "new".to_string(),
+            mode: WriteMode::Overwrite,
+            create_parents: false,
+            expected_sha256: None,
+            newline_mode: Default::default(),
+        },
+    )
+    .expect("overwrite");
+    assert_eq!(std::fs::read_to_string(&private_file).unwrap(), "new");
+    assert_eq!(
+        mode_of("private.txt"),
+        0o600,
+        "overwrite must keep the mode"
+    );
+
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".xuanling-tmp-")
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temp files left behind: {leftovers:?}"
+    );
+}
