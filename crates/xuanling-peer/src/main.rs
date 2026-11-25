@@ -20,6 +20,7 @@ use xuanling_peer::daemon::{self, Daemon};
 use xuanling_peer::datadir::DataDir;
 use xuanling_peer::hook;
 use xuanling_peer::mailbox::{Mailbox, Summary, UNTRUSTED_LABEL};
+use xuanling_peer::notify;
 use xuanling_peer::schema::{Draft, Kind, Message};
 use xuanling_peer::transport::{self, LoopbackTransport};
 
@@ -338,21 +339,36 @@ fn run(command: Command) -> Result<Output, PeerError> {
             value["ok"] = Value::Bool(true);
             Ok(Output::Json(value))
         }
-        Command::Mcp { .. } => Err(PeerError::not_implemented("mcp")),
+        Command::Mcp { dir } => {
+            xuanling_peer::mcp::serve_stdio(dir.mailbox()?)?;
+            Ok(Output::Done)
+        }
     }
 }
 
 fn serve(dir: &DataDirArg, listen: &str, notify: bool) -> Result<Output, PeerError> {
-    if notify {
-        return Err(PeerError::not_implemented("serve --notify"));
-    }
     let mailbox = dir.mailbox()?;
     mailbox.verify()?;
     let listener = daemon::bind(listen)?;
     let addr = listener
         .local_addr()
         .map_err(|error| PeerError::storage("read listen address", &error))?;
-    let daemon = Arc::new(Daemon::new(mailbox));
+    let mut daemon = Daemon::new(mailbox);
+    if notify {
+        if notify::SUPPORTED {
+            daemon = daemon.on_received(Arc::new(notify::notify));
+        } else {
+            eprintln!(
+                "{}",
+                json!({
+                    "event": "warning",
+                    "code": "NOTIFY_UNSUPPORTED",
+                    "message": "--notify is only supported on macOS; continuing without notifications",
+                })
+            );
+        }
+    }
+    let daemon = Arc::new(daemon);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
