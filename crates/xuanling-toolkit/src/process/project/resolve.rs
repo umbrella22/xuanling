@@ -207,6 +207,8 @@ pub async fn project_run(
         stderr: req.stderr.clone(),
         preview_max_bytes: req.preview_max_bytes,
         deterministic: req.deterministic,
+        timeout_ms: None,
+        env_seed: None,
     };
     let process = process_run(ctx, &run_req).await?;
     Ok(ProjectRunResult {

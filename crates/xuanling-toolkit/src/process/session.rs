@@ -256,7 +256,11 @@ pub async fn session_exec(
     // stored env is the explicit override set; a session opened with
     // `inherit_env=false` seeds the minimal non-secret allowlist, while
     // `inherit_env=true` captures the full environment at open time.
-    let env_vec = build_env(inherit_env, &merged, &[]);
+    let env_vec = build_env(
+        crate::process::run::EnvSeed::from_inherit(inherit_env),
+        &merged,
+        &[],
+    );
     cmd.env_clear();
     for (k, v) in &env_vec {
         cmd.env(k, v);

@@ -32,7 +32,7 @@ pub use project::{
     project_detect, project_run,
 };
 pub use run::{
-    PipelineStage, PipelineStageResult, ProcessPipelineRequest, ProcessPipelineResult,
+    EnvSeed, PipelineStage, PipelineStageResult, ProcessPipelineRequest, ProcessPipelineResult,
     ProcessRunRequest, ProcessRunResult, parse_pipeline_shlex, process_pipeline, process_run,
 };
 pub use session::{

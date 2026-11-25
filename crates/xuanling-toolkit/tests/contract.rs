@@ -30,6 +30,8 @@ mod path_resolve_contract;
 mod process_contract;
 #[path = "contract/process_run_contract.rs"]
 mod process_run_contract;
+#[path = "contract/process_timeout_env_contract.rs"]
+mod process_timeout_env_contract;
 #[path = "contract/project_contract.rs"]
 mod project_contract;
 #[path = "contract/state_contract.rs"]

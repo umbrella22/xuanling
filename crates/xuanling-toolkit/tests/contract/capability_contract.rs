@@ -1295,6 +1295,8 @@ async fn process_cwd_and_capture_paths_respect_workspace_scope() {
             stdout: ProcessStreamMode::Null,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await
@@ -1321,6 +1323,8 @@ async fn process_cwd_and_capture_paths_respect_workspace_scope() {
             },
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await
@@ -1365,6 +1369,8 @@ async fn contained_processes_default_to_the_invocation_base_dir() {
             stdout: ProcessStreamMode::Inline,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await
@@ -1461,6 +1467,8 @@ async fn unrestricted_process_with_omitted_cwd_inherits_the_server_cwd() {
             stdout: ProcessStreamMode::Inline,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await
@@ -1831,6 +1839,8 @@ async fn read_only_scope_without_write_roots_rejects_writes_and_process_cwd() {
             stdout: ProcessStreamMode::Null,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await

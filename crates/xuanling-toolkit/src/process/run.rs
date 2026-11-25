@@ -7,7 +7,7 @@
 //! exit is a *successful* call (`success=false`), not a `ToolError`.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
@@ -57,6 +57,114 @@ pub struct ProcessRunRequest {
     /// `None` = current full-inline behavior (no artifact).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_max_bytes: Option<u64>,
+    /// Server-side wall-clock limit in milliseconds (0.12.0). When it expires
+    /// the whole process tree is terminated and the call fails with
+    /// `deadline_exceeded` (`details.reason = "timeout"`). `None` keeps the
+    /// historical behavior: run until exit, I/O failure or cancellation.
+    /// `0` is rejected as `invalid_input`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// How the child environment is seeded before `env` and `remove_env` are
+    /// applied (0.12.0). `None` derives it from `inherit_env`
+    /// (`false` -> [`EnvSeed::Minimal`], `true` -> [`EnvSeed::Inherit`]).
+    /// Combining `inherit_env=true` with `Empty` or `Minimal` is
+    /// `invalid_input`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_seed: Option<EnvSeed>,
+}
+
+/// Seed for a child environment, applied before the request's `env` overrides
+/// and `remove_env` removals.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
+pub enum EnvSeed {
+    /// Start from nothing: the child sees exactly the caller's `env` map.
+    Empty,
+    /// Start from the non-secret allowlist (`PATH`, `HOME`, locale, temp
+    /// dirs, ...) present in the server process. The historical default.
+    #[default]
+    Minimal,
+    /// Start from the full server process environment.
+    Inherit,
+}
+
+impl EnvSeed {
+    /// The seed the boolean `inherit_env` flag has always meant.
+    pub fn from_inherit(inherit_env: bool) -> Self {
+        if inherit_env {
+            Self::Inherit
+        } else {
+            Self::Minimal
+        }
+    }
+
+    fn policy_name(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Minimal => "minimal",
+            Self::Inherit => "inherited",
+        }
+    }
+}
+
+fn effective_env_seed(req: &ProcessRunRequest) -> Result<EnvSeed, ToolError> {
+    match (req.env_seed, req.inherit_env) {
+        (None, inherit) => Ok(EnvSeed::from_inherit(inherit)),
+        (Some(EnvSeed::Inherit), _) => Ok(EnvSeed::Inherit),
+        (Some(seed), false) => Ok(seed),
+        (Some(seed), true) => Err(ToolError::new(
+            ToolErrorCode::InvalidInput,
+            "process.run",
+            "inherit_env=true conflicts with an explicit non-inherit env_seed",
+        )
+        .with_details(serde_json::json!({
+            "reason": "env_seed_conflict",
+            "env_seed": seed.policy_name(),
+        }))),
+    }
+}
+
+fn validate_timeout(timeout_ms: Option<u64>) -> Result<Option<Duration>, ToolError> {
+    match timeout_ms {
+        None => Ok(None),
+        Some(0) => Err(ToolError::new(
+            ToolErrorCode::InvalidInput,
+            "process.run",
+            "timeout_ms must be greater than zero",
+        )
+        .with_details(serde_json::json!({"reason": "invalid_timeout"}))),
+        Some(ms) => Ok(Some(Duration::from_millis(ms))),
+    }
+}
+
+/// Why `process_run` stopped waiting for its child before it exited.
+#[derive(Clone, Copy)]
+enum StopReason {
+    Cancelled,
+    TimedOut,
+}
+
+impl StopReason {
+    fn into_error(self, timeout_ms: Option<u64>) -> ToolError {
+        match self {
+            Self::Cancelled => ToolError::new(
+                ToolErrorCode::Cancelled,
+                "process.run",
+                "operation cancelled",
+            ),
+            Self::TimedOut => ToolError::new(
+                ToolErrorCode::DeadlineExceeded,
+                "process.run",
+                "timeout_ms expired; process tree terminated",
+            )
+            .with_details(serde_json::json!({
+                "reason": "timeout",
+                "timeout_ms": timeout_ms,
+            })),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -158,16 +266,16 @@ const MINIMAL_ENV_ALLOWLIST: &[&str] = &[
 /// then remove `remove_env`. On Windows env keys are case-folded so an
 /// override replaces the matching inherited key regardless of case.
 pub(super) fn build_env(
-    inherit: bool,
+    seed: EnvSeed,
     env: &BTreeMap<String, String>,
     remove_env: &[String],
 ) -> Vec<(String, String)> {
     let mut map: BTreeMap<String, String> = BTreeMap::new();
-    if inherit {
+    if seed == EnvSeed::Inherit {
         for (k, v) in std::env::vars() {
             map.insert(case_key(&k), v);
         }
-    } else {
+    } else if seed == EnvSeed::Minimal {
         let allowlist: Vec<String> = MINIMAL_ENV_ALLOWLIST
             .iter()
             .map(|name| case_key(name))
@@ -263,6 +371,8 @@ pub async fn process_run(
     req: &ProcessRunRequest,
 ) -> Result<ProcessRunResult, ToolError> {
     check_stream_modes(&req.stdout, &req.stderr)?;
+    let timeout = validate_timeout(req.timeout_ms)?;
+    let env_seed = effective_env_seed(req)?;
 
     let mut cmd = tokio::process::Command::new(&req.program);
     cmd.args(&req.args);
@@ -283,7 +393,7 @@ pub async fn process_run(
     }
 
     // env handling.
-    let env_vec = build_env(req.inherit_env, &req.env, &req.remove_env);
+    let env_vec = build_env(env_seed, &req.env, &req.remove_env);
     cmd.env_clear();
     for (k, v) in &env_vec {
         cmd.env(k, v);
@@ -318,7 +428,7 @@ pub async fn process_run(
     let start = Instant::now();
     let mut child = cmd
         .spawn()
-        .map_err(|e| spawn_error(e, &req.program, req.inherit_env))?;
+        .map_err(|e| spawn_error(e, &req.program, env_seed))?;
     let process_tree = match ProcessTree::attach(&child) {
         Ok(process_tree) => process_tree,
         Err(error) => {
@@ -377,9 +487,20 @@ pub async fn process_run(
     // Wait for the child, observing cancellation. On cancellation we kill the
     // direct child AND settle every spawned task (stdin + drains) so no pipe
     // or task is left dangling (kill_on_drop also covers the child on drop).
-    let status = tokio::select! {
+    let deadline = async {
+        match timeout {
+            Some(limit) => tokio::time::sleep(limit).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let outcome = tokio::select! {
         biased;
-        _ = ctx.cancellation_blocking() => {
+        _ = ctx.cancellation_blocking() => Err(StopReason::Cancelled),
+        _ = deadline => Err(StopReason::TimedOut),
+        s = child.wait() => Ok(s),
+    };
+    let status = match outcome {
+        Err(stop) => {
             let containment_result = process_tree_guard.terminate();
             let _ = child.start_kill();
             let _ = child.wait().await;
@@ -387,32 +508,28 @@ pub async fn process_run(
                 abort_process_tasks(stdin_task, stdout_task, stderr_task).await;
                 return Err(io_to_tool(error, "process.run.cleanup"));
             }
-            if let Some(t) = stdin_task { let _ = t.join().await; }
+            if let Some(t) = stdin_task {
+                let _ = t.join().await;
+            }
             let _ = stdout_task.join().await;
             let _ = stderr_task.join().await;
             process_tree_guard.disarm();
-            return Err(ToolError::new(
-                ToolErrorCode::Cancelled,
-                "process.run",
-                "operation cancelled",
-            ));
+            return Err(stop.into_error(req.timeout_ms));
         }
-        s = child.wait() => {
-            match s {
-                Ok(status) => status,
-                Err(wait_error) => {
-                    let containment_result = process_tree_guard.terminate();
-                    let _ = child.start_kill();
-                    let _ = child.wait().await;
-                    abort_process_tasks(stdin_task, stdout_task, stderr_task).await;
-                    if let Err(error) = containment_result {
-                        return Err(io_to_tool(error, "process.run.cleanup"));
-                    }
-                    process_tree_guard.disarm();
-                    return Err(io_to_tool(wait_error, "process.run.wait"));
+        Ok(s) => match s {
+            Ok(status) => status,
+            Err(wait_error) => {
+                let containment_result = process_tree_guard.terminate();
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                abort_process_tasks(stdin_task, stdout_task, stderr_task).await;
+                if let Err(error) = containment_result {
+                    return Err(io_to_tool(error, "process.run.cleanup"));
                 }
+                process_tree_guard.disarm();
+                return Err(io_to_tool(wait_error, "process.run.wait"));
             }
-        }
+        },
     };
 
     // A one-shot invocation owns its complete descendant tree. If the direct
@@ -681,16 +798,17 @@ fn map_io_for_capture(e: std::io::Error, label: &str, path: &str) -> ToolError {
     io_to_tool(e, label).with_path(path.to_string())
 }
 
-fn spawn_error(e: std::io::Error, program: &str, inherit_env: bool) -> ToolError {
-    spawn_error_for_operation(e, program, "process.run", inherit_env)
+fn spawn_error(e: std::io::Error, program: &str, seed: EnvSeed) -> ToolError {
+    spawn_error_for_operation(e, program, "process.run", seed)
 }
 
 fn spawn_error_for_operation(
     e: std::io::Error,
     program: &str,
     operation: &str,
-    inherit_env: bool,
+    seed: EnvSeed,
 ) -> ToolError {
+    let inherit_env = seed == EnvSeed::Inherit;
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => ToolErrorCode::SpawnFailed,
         std::io::ErrorKind::PermissionDenied => ToolErrorCode::PermissionDenied,
@@ -701,7 +819,7 @@ fn spawn_error_for_operation(
         .with_raw_os_error(e.raw_os_error())
         .with_details(serde_json::json!({
             "reason": "spawn_failed",
-            "environment_policy": if inherit_env { "inherited" } else { "minimal" },
+            "environment_policy": seed.policy_name(),
             "remediation": if inherit_env {
                 serde_json::json!({
                     "verify_program": true,
@@ -1025,7 +1143,11 @@ pub async fn process_pipeline(
         if let Some(cwd) = cwd {
             cmd.current_dir(cwd);
         }
-        let env_vec = build_env(stage.inherit_env, &stage.env, &stage.remove_env);
+        let env_vec = build_env(
+            EnvSeed::from_inherit(stage.inherit_env),
+            &stage.env,
+            &stage.remove_env,
+        );
         cmd.env_clear();
         for (k, v) in &env_vec {
             cmd.env(k, v);
@@ -1074,7 +1196,7 @@ pub async fn process_pipeline(
                     error,
                     &stage.program,
                     "process.pipeline",
-                    stage.inherit_env,
+                    EnvSeed::from_inherit(stage.inherit_env),
                 )
                 .with_details(details));
             }
@@ -1437,7 +1559,7 @@ mod tests {
         // ADR 0028 amendment 1: inherit_env=false seeds the non-secret
         // allowlist, plus explicit `env` overrides, and nothing else.
         let env = BTreeMap::from([("MARKER_OVERRIDE".to_string(), "1".to_string())]);
-        let built = build_env(false, &env, &[]);
+        let built = build_env(EnvSeed::Minimal, &env, &[]);
         for (k, _) in &built {
             assert!(
                 MINIMAL_ENV_ALLOWLIST.iter().any(|a| case_key(a) == *k) || *k == "MARKER_OVERRIDE",
@@ -1474,7 +1596,7 @@ mod tests {
     #[test]
     fn minimal_env_override_and_remove_apply_after_seeding() {
         let env = BTreeMap::from([("HOME".to_string(), "/override".to_string())]);
-        let built = build_env(false, &env, &["PATH".to_string()]);
+        let built = build_env(EnvSeed::Minimal, &env, &["PATH".to_string()]);
         assert!(
             !built.iter().any(|(k, _)| k == "PATH"),
             "remove_env must drop a seeded allowlist member"
@@ -1486,8 +1608,23 @@ mod tests {
     }
 
     #[test]
+    fn empty_seed_contains_exactly_the_explicit_map() {
+        let env = BTreeMap::from([("ONLY".to_string(), "1".to_string())]);
+        let built = build_env(EnvSeed::Empty, &env, &[]);
+        assert_eq!(built, vec![(case_key("ONLY"), "1".to_string())]);
+        assert!(build_env(EnvSeed::Empty, &BTreeMap::new(), &[]).is_empty());
+    }
+
+    #[test]
+    fn env_seed_defaults_follow_inherit_env() {
+        assert_eq!(EnvSeed::from_inherit(false), EnvSeed::Minimal);
+        assert_eq!(EnvSeed::from_inherit(true), EnvSeed::Inherit);
+        assert_eq!(EnvSeed::default(), EnvSeed::Minimal);
+    }
+
+    #[test]
     fn full_env_inheritance_keeps_every_server_var() {
-        let built = build_env(true, &BTreeMap::new(), &[]);
+        let built = build_env(EnvSeed::Inherit, &BTreeMap::new(), &[]);
         let server: BTreeMap<String, String> =
             std::env::vars().map(|(k, v)| (case_key(&k), v)).collect();
         for (k, _) in &built {

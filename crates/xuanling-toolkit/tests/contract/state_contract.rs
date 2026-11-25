@@ -158,6 +158,8 @@ async fn artifacts_spill_into_the_configured_root() {
             stdout: ProcessStreamMode::Inline,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: Some(4),
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await

@@ -4,7 +4,8 @@
 //! list calls out explicitly:
 //!
 //! 1. There is NO field that accepts a shell command string — argv only.
-//! 2. There is NO server-side timeout field.
+//! 2. The only server-side timeout field is the opt-in `timeout_ms` (0.12.0);
+//!    omitting it means no timeout.
 //!
 //! These compile-time/reflection-style checks fail loudly if a future change
 //! reintroduces either field.
@@ -53,6 +54,8 @@ async fn minimal_environment_spawn_failure_has_non_secret_remediation() {
             stdout: ProcessStreamMode::Null,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await
@@ -108,18 +111,21 @@ fn process_request_does_not_accept_shell_command_string_field() {
 }
 
 #[test]
-fn process_run_has_no_server_timeout_field() {
-    // A server timeout field must be rejected.
-    let bad = serde_json::json!({
+fn process_run_timeout_is_opt_in_and_only_spelled_timeout_ms() {
+    // 0.12.0: the caller may opt into a server-side `timeout_ms`; omitting it
+    // keeps "no timeout". No other spelling is accepted.
+    let ok = serde_json::json!({
         "program": "cargo",
         "args": [],
         "timeout_ms": 30000
     });
-    let err = serde_json::from_value::<StrictRequest>(bad);
-    assert!(
-        err.is_err(),
-        "ProcessRunRequest must reject a server-side `timeout_ms` field; got {err:?}"
-    );
+    let StrictRequest(req) =
+        serde_json::from_value::<StrictRequest>(ok).expect("timeout_ms is a request field");
+    assert_eq!(req.timeout_ms, Some(30000));
+    let StrictRequest(req) =
+        serde_json::from_value::<StrictRequest>(serde_json::json!({"program": "cargo"}))
+            .expect("timeout_ms is optional");
+    assert_eq!(req.timeout_ms, None, "no timeout unless the caller asks");
     let bad = serde_json::json!({
         "program": "cargo",
         "args": [],
@@ -128,6 +134,6 @@ fn process_run_has_no_server_timeout_field() {
     let err = serde_json::from_value::<StrictRequest>(bad);
     assert!(
         err.is_err(),
-        "ProcessRunRequest must reject a server-side `timeout_secs` field; got {err:?}"
+        "ProcessRunRequest must reject an unknown `timeout_secs` field; got {err:?}"
     );
 }

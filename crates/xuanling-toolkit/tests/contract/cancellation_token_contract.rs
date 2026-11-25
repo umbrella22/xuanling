@@ -69,6 +69,8 @@ async fn token_cancellation_stops_a_running_process() {
             stdout: ProcessStreamMode::Null,
             stderr: ProcessStreamMode::Null,
             preview_max_bytes: None,
+            timeout_ms: None,
+            env_seed: None,
         },
     )
     .await

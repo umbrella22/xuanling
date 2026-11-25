@@ -1438,6 +1438,8 @@ pub(crate) async fn dispatch(
                 stdout: call.stdout,
                 stderr: call.stderr,
                 preview_max_bytes: output_mode.preview_max_bytes_for_process(),
+                timeout_ms: None,
+                env_seed: None,
             };
             run_async(tk_process::process_run(&tk_ctx, &req), &cancellation).await
         }

@@ -444,6 +444,8 @@ async fn process_cancel_settles_tee_and_stdin_workers() {
         stdout: ProcessStreamMode::Inline,
         stderr: ProcessStreamMode::Null,
         preview_max_bytes: Some(64),
+        timeout_ms: None,
+        env_seed: None,
     };
     let cancel = ManualCancellation::new();
     let ctx = InvocationContext::new(
@@ -753,6 +755,8 @@ async fn process_run_settles_when_exited_child_leaves_descendant_holding_pipe() 
         stdout: ProcessStreamMode::Inline,
         preview_max_bytes: None,
         stderr: ProcessStreamMode::Inline,
+        timeout_ms: None,
+        env_seed: None,
     };
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), process_run(&ctx(), &req))
@@ -934,6 +938,8 @@ async fn bounded_stream_within_budget_needs_no_artifact() {
         stdout: ProcessStreamMode::Inline,
         stderr: ProcessStreamMode::Inline,
         preview_max_bytes: Some(64),
+        timeout_ms: None,
+        env_seed: None,
     };
     let res = process_run(&ctx(), &req).await.expect("printf runs");
     assert!(res.success);
@@ -975,6 +981,8 @@ async fn bounded_stream_overflow_spills_complete_artifact() {
         stdout: ProcessStreamMode::Inline,
         stderr: ProcessStreamMode::Null,
         preview_max_bytes: Some(4),
+        timeout_ms: None,
+        env_seed: None,
     };
     let res = process_run(&ctx(), &req).await.expect("printf runs");
     assert!(res.success);
@@ -1079,6 +1087,8 @@ async fn deterministic_mode_omits_duration_ms() {
         stdout: ProcessStreamMode::Inline,
         stderr: ProcessStreamMode::Null,
         preview_max_bytes: None,
+        timeout_ms: None,
+        env_seed: None,
     };
     let res = process_run(&ctx(), &req).await.expect("printf runs");
     assert!(res.success);
