@@ -108,3 +108,35 @@ async fn inherit_env_with_a_non_inherit_seed_is_a_conflict() {
     assert_eq!(err.code, ToolErrorCode::InvalidInput);
     assert_eq!(err.details["reason"], "env_seed_conflict");
 }
+
+/// Cancellation through the invocation context (not by dropping the future)
+/// must terminate the whole process tree, like the server-side timeout.
+#[cfg(unix)]
+#[tokio::test]
+async fn context_cancellation_terminates_background_descendants() {
+    use std::sync::Arc;
+    use xuanling_toolkit::invocation::ManualCancellation;
+
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("survived");
+    let script = format!("(sleep 1; touch '{}') & wait", marker.display());
+    let cancel = ManualCancellation::new();
+    let ctx = ctx().with_cancellation(Arc::new(cancel.clone()));
+    let canceller = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        canceller.cancel();
+    });
+    let start = Instant::now();
+    let err = process_run(&ctx, &request("sh", &["-c", &script]))
+        .await
+        .expect_err("cancellation fires");
+    assert_eq!(err.code, ToolErrorCode::Cancelled);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!marker.exists(), "a descendant outlived cancellation");
+}
