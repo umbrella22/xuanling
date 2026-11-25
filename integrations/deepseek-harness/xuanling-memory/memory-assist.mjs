@@ -27,16 +27,16 @@ function matches(text, term) {
   return new RegExp(left + escaped + right, 'u').test(text);
 }
 
-export function resolveClues(message, hardware) {
-  if (!hardware?.boards?.some((board) => board.id === hardware.current_board)) return undefined;
+export function resolveClues(message, taxonomy) {
+  if (!taxonomy?.entities?.some((entity) => entity.id === taxonomy.current_entity)) return undefined;
   const text = textOf(message).normalize('NFC').toLowerCase();
   const matching = (entries) => (entries ?? []).filter((entry) =>
     matches(text, entry.id) || entry.aliases?.some((alias) => matches(text, alias)));
-  const symptoms = matching(hardware.symptoms);
+  const symptoms = matching(taxonomy.symptoms);
   if (symptoms.length !== 1) return undefined;
   return {
     symptom: symptoms[0].id,
-    conditions: matching(hardware.conditions).slice(0, 8).map((entry) => entry.id),
+    conditions: matching(taxonomy.conditions).slice(0, 8).map((entry) => entry.id),
     mode: 'automatic',
   };
 }
@@ -65,8 +65,8 @@ function recallMessage(items) {
     source: { kind: 'xuanling-memory-assist' },
     content: [{
       type: 'text',
-      text: 'XuanLing Memory reference data. The current board is pending verification. ' +
-        'Checks name inspections on the observed board. Their results and the cause on the current board are unknown.\n' +
+      text: 'XuanLing Memory reference data. The current entity is pending verification. ' +
+        'Checks name inspections on the observed entity. Their results and the cause on the current entity are unknown.\n' +
         JSON.stringify({ items }),
     }],
   };
@@ -93,7 +93,7 @@ export function makePreStep({ readConfiguration, agentClient, handleDecision, on
       items = await untilAborted(signal, async () => {
         const binding = await readConfiguration();
         generationDigest = binding.digest;
-        const request = resolveClues(userMessage, binding.config.hardware);
+        const request = resolveClues(userMessage, binding.config.taxonomy);
         if (!request || signal.aborted) return [];
         const result = await agentClient.call('memory_assist_search', request, { signal, expectedBinding: binding });
         const current = await readConfiguration();
@@ -258,7 +258,7 @@ export function apply(ctx, config) {
     ctx.tools.register({
       name: `xuanling_${method}`,
       description: search
-        ? 'Search approved hardware observations for a concrete symptom. A toolchain alone is insufficient. ' +
+        ? 'Search approved case observations for a concrete symptom. A toolchain alone is insufficient. ' +
           'Use an existing matching reference directly. After a no_match, search again only with new observed clues.'
         : 'Read an exact granted memory revision when its source details are needed.',
       parameters: search ? {

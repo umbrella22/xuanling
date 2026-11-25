@@ -32,7 +32,7 @@ try {
       namespace: 'synthetic-n', scope,
       payload: {
         kind: 'solution', content: 'B2 局刷横纹。全刷正常。private-fixture-canary /secret/log',
-        tags: ['xl:board:b2', 'xl:symptom:horizontal-stripes', 'xl:condition:partial', 'xl:condition:full-ok', 'xl:check:dma-input'],
+        tags: ['xl:entity:b2', 'xl:symptom:horizontal-stripes', 'xl:condition:partial', 'xl:condition:full-ok', 'xl:check:dma-input'],
       },
     });
     await call('memory_review', {proposal_id:'b2-observation', idempotency_key:'fixture-review', reviewer_id:'fixture-operator',
@@ -43,8 +43,8 @@ try {
   const agentConfig = join(root, 'agent.json');
   const grantedBinding = {
     version:1, mode:'agent', database:sql, generation:1, namespace:'synthetic-n', project_id:'project-b', read_scopes:[scope],
-    hardware: {
-      current_board:'s31', boards:[{id:'s31',chip_family:'fixture-family'},{id:'b2',chip_family:'fixture-family'}],
+    taxonomy: {
+      current_entity:'s31', entities:[{id:'s31',parent:'fixture-family'},{id:'b2',parent:'fixture-family'}],
       symptoms:[{id:'horizontal-stripes', aliases:['横纹']}],
       conditions:[{id:'partial', aliases:['局刷']},{id:'full-ok', aliases:['全刷正常']}],
       checks:[{id:'dma-input'}],
@@ -88,9 +88,9 @@ try {
   assert.equal(reference[0].role, 'user');
   const item = reference[0].data.items[0];
   assert.equal(item.record_id, 'b2-observation');
-  assert.equal(item.observed_board, 'b2');
+  assert.equal(item.observed_entity, 'b2');
   assert.equal(item.revision, 1);
-  assert.equal(item.current_board_verification, 'pending');
+  assert.equal(item.current_entity_verification, 'pending');
   assert.deepEqual(await run('仅有 Rust 工具链信息'), []);
 
   // Keep the adapter alive across fresh stdio calls. A re-published older
@@ -118,7 +118,7 @@ try {
   assert.equal((await get()).item.content_sha256, item.content_sha256);
   console.log(JSON.stringify({
     host: 'DSH headless', provider: 'synthetic', positive: 1, negative: 0, role: 'user',
-    observedBoard: 'b2', revision: 1, revokedRead: 0, olderAndReusedGenerationsRejected: true,
+    observedEntity: 'b2', revision: 1, revokedRead: 0, olderAndReusedGenerationsRejected: true,
     restoredAtHigherGeneration: true, u64GenerationsComparedExactly: true,
   }));
 } finally {

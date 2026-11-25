@@ -68,13 +68,13 @@ test('memory assist O5 denial, unavailable UI and cancelled grant leave the cand
 
 const { makePreStep, apply: applyMemoryAssist } = await import('../../integrations/deepseek-harness/xuanling-memory/memory-assist.mjs');
 
-const fixtureBinding = () => ({ digest: 'generation-1', config: {hardware: {
-  current_board: 's31', boards: [{id: 's31'}],
+const fixtureBinding = () => ({ digest: 'generation-1', config: {taxonomy: {
+  current_entity: 's31', entities: [{id: 's31'}],
   symptoms: [{id: 'horizontal-stripes', aliases: ['横纹']}],
   conditions: [{id: 'partial-refresh', aliases: ['局刷']}],
 }} });
 const userMessage = (text, kind = 'user') => ({ role: 'user', source: { kind }, content: [{ type: 'text', text }] });
-const sourceRecord = {record_id: 'b2-memory', revision: 1, observed_board: 'b2', current_board_verification: 'pending'};
+const sourceRecord = {record_id: 'b2-memory', revision: 1, observed_entity: 'b2', current_entity_verification: 'pending'};
 
 test('memory assist O3/O8 uses one automatic call per user turn and appends user-role reference data', async () => {
   let binding = fixtureBinding();
