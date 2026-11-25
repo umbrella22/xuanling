@@ -1,14 +1,21 @@
 //! `xuanling-peer` command line: loopback mailbox for attended agents.
 //!
 //! Successful commands print one JSON line on stdout (`--format text` prints a
-//! human-readable form); diagnostics and errors go to stderr.
+//! human-readable form); errors print one JSON line on stderr and exit 1.
+//! Idempotent no-ops (`NOT_STOPPED`, `ALREADY_ACKED`, `DUPLICATE_OK`) print
+//! their JSON on stdout and exit 0. `unread --format hook` always exits 0.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use serde_json::Value;
+use serde_json::{Value, json};
 use xuanling_peer::PeerError;
+use xuanling_peer::control;
+use xuanling_peer::datadir::DataDir;
+use xuanling_peer::hook;
+use xuanling_peer::mailbox::{Mailbox, Summary, UNTRUSTED_LABEL};
+use xuanling_peer::schema::Message;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -26,6 +33,16 @@ struct DataDirArg {
     /// Mailbox data directory (one identity per directory).
     #[arg(long)]
     data_dir: PathBuf,
+}
+
+impl DataDirArg {
+    fn dir(&self) -> DataDir {
+        DataDir::new(&self.data_dir)
+    }
+
+    fn mailbox(&self) -> Result<Mailbox, PeerError> {
+        Mailbox::open(self.dir())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -82,7 +99,7 @@ enum Command {
         refs: Vec<String>,
         #[arg(long)]
         in_reply_to: Option<String>,
-        /// Reuse an existing outgoing message id (retry after PEER_UNREACHABLE).
+        /// Retry delivery of an existing outgoing message id.
         #[arg(long)]
         retry: Option<String>,
     },
@@ -159,39 +176,165 @@ enum PeersCommand {
     },
 }
 
+/// What a command prints on success.
+enum Output {
+    Json(Value),
+    Text(String),
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Command::Unread {
+        dir,
+        format: OutputFormat::Hook,
+    } = &cli.command
+    {
+        let unread = dir.mailbox().and_then(|mailbox| mailbox.unread());
+        println!("{}", hook::render(&unread));
+        return ExitCode::SUCCESS;
+    }
     match run(cli.command) {
-        Ok(Some(line)) => {
-            println!("{line}");
+        Ok(Output::Json(value)) => {
+            println!("{value}");
             ExitCode::SUCCESS
         }
-        Ok(None) => ExitCode::SUCCESS,
+        Ok(Output::Text(text)) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) if error.code.is_benign() => {
+            let mut value = error.to_json();
+            value["ok"] = Value::Bool(true);
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("{}", error.to_json());
-            if error.code.is_benign() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            ExitCode::FAILURE
         }
     }
 }
 
-fn run(command: Command) -> Result<Option<Value>, PeerError> {
-    let name = match command {
-        Command::Init { .. } => "init",
-        Command::Peers { .. } => "peers",
-        Command::Serve { .. } => "serve",
-        Command::Send { .. } => "send",
-        Command::List { .. } => "list",
-        Command::Read { .. } => "read",
-        Command::Ack { .. } => "ack",
-        Command::Unread { .. } => "unread",
-        Command::Verify { .. } => "verify",
-        Command::Stop { .. } => "stop",
-        Command::Resume { .. } => "resume",
-        Command::Mcp { .. } => "mcp",
-    };
-    Err(PeerError::not_implemented(name))
+fn run(command: Command) -> Result<Output, PeerError> {
+    match command {
+        Command::Init { dir, name } => {
+            let identity = Mailbox::init(dir.dir(), &name)?;
+            Ok(Output::Json(json!({
+                "ok": true,
+                "name": identity.name,
+                "data_dir": dir.data_dir.display().to_string(),
+            })))
+        }
+        Command::Peers {
+            command: PeersCommand::Add { dir, name, addr },
+        } => {
+            let addr = dir.mailbox()?.add_peer(&name, &addr)?;
+            Ok(Output::Json(
+                json!({"ok": true, "name": name, "addr": addr}),
+            ))
+        }
+        Command::Peers {
+            command: PeersCommand::List { dir },
+        } => {
+            let peers = dir.mailbox()?.peers()?;
+            Ok(Output::Json(json!({"ok": true, "peers": peers.peers})))
+        }
+        Command::List { dir, all, format } => {
+            let list = dir.mailbox()?.list(all)?;
+            Ok(match format {
+                OutputFormat::Text => Output::Text(summaries_text(&list)),
+                _ => Output::Json(json!({"ok": true, "count": list.len(), "messages": list})),
+            })
+        }
+        Command::Read { dir, id, format } => {
+            let message = dir.mailbox()?.read(&id)?;
+            Ok(match format {
+                OutputFormat::Text => Output::Text(message_text(&message)),
+                _ => Output::Json(json!({
+                    "ok": true,
+                    "notice": UNTRUSTED_LABEL,
+                    "message": message,
+                })),
+            })
+        }
+        Command::Ack { dir, id } => {
+            dir.mailbox()?.ack(&id)?;
+            Ok(Output::Json(json!({"ok": true, "id": id, "acked": true})))
+        }
+        Command::Unread { dir, format } => {
+            let unread = dir.mailbox()?.unread()?;
+            Ok(match format {
+                OutputFormat::Text => Output::Text(summaries_text(&unread)),
+                _ => Output::Json(json!({"ok": true, "count": unread.len(), "messages": unread})),
+            })
+        }
+        Command::Verify { dir } => {
+            let report = dir.mailbox()?.verify()?;
+            Ok(Output::Json(
+                serde_json::to_value(report).unwrap_or(Value::Null),
+            ))
+        }
+        Command::Stop { dir, reason } => {
+            let outcome = control::stop(&dir.dir(), reason)?;
+            let mut value = serde_json::to_value(outcome).unwrap_or(Value::Null);
+            value["ok"] = Value::Bool(true);
+            Ok(Output::Json(value))
+        }
+        Command::Resume { dir } => {
+            let outcome = control::resume(&dir.dir())?;
+            let mut value = serde_json::to_value(outcome).unwrap_or(Value::Null);
+            value["ok"] = Value::Bool(true);
+            Ok(Output::Json(value))
+        }
+        Command::Serve { .. } => Err(PeerError::not_implemented("serve")),
+        Command::Send { .. } => Err(PeerError::not_implemented("send")),
+        Command::Mcp { .. } => Err(PeerError::not_implemented("mcp")),
+    }
+}
+
+fn summaries_text(list: &[Summary]) -> String {
+    if list.is_empty() {
+        return "(no messages)".to_string();
+    }
+    list.iter()
+        .map(|summary| {
+            format!(
+                "{}  {:<8} {} -> {}  [{}]  {}{}",
+                summary.id,
+                summary.direction.as_str(),
+                summary.from,
+                summary.to,
+                summary.kind.as_str(),
+                hook::sanitize_title(&summary.title),
+                if summary.acked { "  (acked)" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn message_text(message: &Message) -> String {
+    let mut out = format!("----- BEGIN {UNTRUSTED_LABEL} -----\n");
+    out.push_str(&format!("id: {}\n", message.id));
+    out.push_str(&format!("from: {}\n", message.from));
+    out.push_str(&format!("to: {}\n", message.to));
+    out.push_str(&format!("kind: {}\n", message.kind.as_str()));
+    out.push_str(&format!(
+        "title: {}\n",
+        hook::sanitize_title(&message.title)
+    ));
+    out.push_str(&format!("created_at: {}\n", message.created_at));
+    if let Some(parent) = &message.in_reply_to {
+        out.push_str(&format!("in_reply_to: {parent}\n"));
+    }
+    for reference in &message.refs {
+        out.push_str(&format!("ref: {}\n", hook::sanitize_title(reference)));
+    }
+    out.push('\n');
+    out.push_str(&message.body);
+    if !message.body.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!("----- END {UNTRUSTED_LABEL} -----"));
+    out
 }
