@@ -4,6 +4,75 @@ All notable release changes are recorded here. XuanLing uses immutable release
 tags and publishes the launcher, native packages, DeepSeek Harness bundles, and
 ZCode projection from the same source commit.
 
+## Unreleased (targeting 0.12.0)
+
+### Breaking changes
+
+- `FilesystemScope` no longer implements `Default` (the old default was
+  `Unrestricted`). Every caller now picks a scope explicitly; the library has
+  no implicit path that grants `Unrestricted`.
+- `InvocationContext::new(path_context, filesystem_scope, state)` requires an
+  explicit `FilesystemScope` and a caller-owned `ToolkitState`.
+- All `XuanlingServer` constructors require an explicit `FilesystemScope`.
+  `XuanlingServer::with_toolkit_state` lets an embedder share or isolate state.
+- The `xuanling-mcp` binary now defaults to the launch working directory as
+  its only workspace root when neither `--workspace-root` nor `--read-root` is
+  given. Full filesystem access needs an explicit `--unrestricted`, which
+  conflicts with `--workspace-root`/`--read-root` (startup fails if combined).
+- Caller-owned `ToolkitState` (built from `ToolkitConfig` /
+  `ArtifactStoreConfig`) replaces the process-wide statics for the mutation
+  lock, ChangeSet registry, process sessions, `fs_list` snapshots and the
+  artifact store. ChangeSet ids, session ids and list cursors resolve only
+  through the state that issued them. `changeset_{commit,rollback,apply_multi}`,
+  `change::state_of` and `artifact_{read,cleanup}` take the state explicitly.
+- The toolkit library no longer reads `XUANLING_*` environment variables. The
+  `xuanling-mcp` binary maps the existing variables onto `ToolkitConfig` at
+  startup and now fails to start on a malformed value.
+- `JsonSchema` derives on request/result types moved behind the new optional
+  `schemars` feature (off by default). `xuanling-mcp` enables it; `tools/list`
+  output is byte-identical.
+
+### Added
+
+- Optional `tokio-util` feature: `Cancellation` for
+  `tokio_util::sync::CancellationToken` and
+  `InvocationContext::with_cancellation_token`. Cancellation can expose an
+  event-driven future, so waits no longer poll every 25 ms when one exists.
+  The MCP adapter waits on the token directly.
+- `ProcessRunRequest::timeout_ms`: a server-side wall-clock limit. On expiry the
+  whole process tree is terminated and the call returns `deadline_exceeded`
+  (`details.reason = "timeout"`). `0` is `invalid_input`.
+- `ProcessRunRequest::env_seed` (`empty` / `minimal` / `inherit`) sets the
+  starting child environment before `env`/`remove_env` are applied. When
+  omitted it is derived from `inherit_env`. A conflicting combination is
+  `invalid_input` (`reason = "env_seed_conflict"`). MCP does not expose either
+  field yet.
+
+### Fixed
+
+- File tools reject FIFOs, devices and other non-regular files before opening
+  them (`unsupported`, `details.reason = "not_regular_file"`). Previously a
+  FIFO target blocked forever and `/dev/zero` never reached EOF.
+- Atomic rewrites (`fs_edit`, overwriting `fs_write_text` and related tools)
+  keep the target's permission bits, use a single shared implementation, clean
+  up the temporary file on failure and fsync the parent directory on Unix.
+  Previously an executable lost `+x` and a `0600` file became `0644`.
+- In workspace scope, a path ending in `/`, `//` or `/.` that names a
+  non-directory now returns `not_directory`
+  (`details.reason = "trailing_separator_not_directory"`), matching the OS and
+  unrestricted mode.
+- Added a contract test showing that cancelling `process_run` through the
+  invocation context terminates background descendants.
+
+### Compatibility and limits
+
+- Library embedders must pass a `FilesystemScope` and a `ToolkitState` and
+  enable `schemars`/`tokio-util` as needed. MCP tool names, descriptions and
+  the `tools/list` snapshot are unchanged.
+- MCP users who relied on implicit full filesystem access must pass
+  `--unrestricted` or configure explicit roots.
+- The workspace version is not bumped here; it changes in the release commit.
+
 ## 0.11.2 - 2026-11-11
 
 ### Changed
