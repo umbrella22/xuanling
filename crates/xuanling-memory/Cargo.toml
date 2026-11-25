@@ -21,7 +21,6 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
-uuid = { workspace = true }
 unicode-normalization = "0.1"
 
 # Semantic embedding is deliberately NOT a default capability (plan W6, C-07):
