@@ -10,6 +10,7 @@ members = [
     "crates/xuanling-memory",
     "crates/xuanling-mcp",
     "crates/xuanling-harness-bridge",
+    "crates/xuanling-peer",
 ]
 
 [workspace.package]
