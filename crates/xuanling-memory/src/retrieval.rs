@@ -239,7 +239,7 @@ fn invalid_lexical_score() -> ToolError {
     )
 }
 
-fn normalize_match_text(value: &str) -> String {
+pub(crate) fn normalize_match_text(value: &str) -> String {
     let nfc: String = value.nfc().collect();
     nfc.split_whitespace()
         .collect::<Vec<_>>()

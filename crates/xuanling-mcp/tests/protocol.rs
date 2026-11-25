@@ -16,6 +16,8 @@ mod contract_hardening;
 mod framing;
 #[path = "protocol/handshake.rs"]
 mod handshake;
+#[path = "protocol/memory_assist.rs"]
+mod memory_assist;
 #[path = "protocol/schema_snapshot.rs"]
 mod schema_snapshot;
 #[path = "protocol/tool_call.rs"]

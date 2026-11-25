@@ -6,6 +6,8 @@ macro_rules! retrieval_behavior_test {
     };
 }
 
+#[path = "contract/memory_assist_baseline.rs"]
+mod memory_assist_baseline;
 #[path = "contract/memory_experimental_contract.rs"]
 mod memory_experimental_contract;
 #[path = "contract/memory_jsonl_contract.rs"]

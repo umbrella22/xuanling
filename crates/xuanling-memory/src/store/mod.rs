@@ -9,8 +9,8 @@ pub mod v2;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Connection, Row, SqliteConnection, SqlitePool};
 
 use crate::error::{ToolError, ToolErrorCode};
 
@@ -98,6 +98,97 @@ impl MemoryStore {
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
+}
+
+/// One bounded read transaction on an existing Memory v2 file. The connection
+/// is dropped with the snapshot, including on cancellation. It cannot write.
+pub struct AssistReadSnapshot {
+    pub(super) connection: SqliteConnection,
+}
+
+impl AssistReadSnapshot {
+    #[allow(clippy::result_large_err)]
+    pub async fn open(path: &Path) -> Result<Self, ToolError> {
+        const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .read_only(true)
+            .create_if_missing(false)
+            .pragma("query_only", "ON")
+            .busy_timeout(BUSY_TIMEOUT);
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .map_err(assist_read_error)?;
+        sqlx::query("BEGIN DEFERRED")
+            .execute(&mut connection)
+            .await
+            .map_err(assist_read_error)?;
+        // Reading sqlite_schema starts the snapshot. Reject version changes
+        // before querying any application records or inspecting their payloads.
+        let tables: Vec<String> = sqlx::query(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name IN (
+                 'memory_records','memory_schema_meta','memory_record_heads',
+                 'memory_record_versions','memory_record_tags','memory_fts_v2_unicode',
+                 'memory_fts_v2_trigram')",
+        )
+        .try_map(|row: sqlx::sqlite::SqliteRow| row.try_get("name"))
+        .fetch_all(&mut connection)
+        .await
+        .map_err(assist_read_error)?;
+        if tables.iter().any(|name| name == "memory_records")
+            || !tables.iter().any(|name| name == "memory_schema_meta")
+        {
+            return Err(assist_store_error(ToolErrorCode::Unsupported));
+        }
+        let version: Option<String> =
+            sqlx::query_scalar("SELECT value FROM memory_schema_meta WHERE key = 'schema_version'")
+                .fetch_optional(&mut connection)
+                .await
+                .map_err(assist_read_error)?;
+        if version.as_deref() != Some("2") {
+            return Err(assist_store_error(ToolErrorCode::Unsupported));
+        }
+        if tables.len() != 6 {
+            return Err(assist_store_error(ToolErrorCode::IntegrityError));
+        }
+        Ok(Self { connection })
+    }
+}
+
+pub(crate) fn assist_read_error(error: sqlx::Error) -> ToolError {
+    let code = match &error {
+        sqlx::Error::Database(error) => match error
+            .code()
+            .and_then(|s| s.parse::<u32>().ok())
+            .map(|code| code & 0xff)
+        {
+            Some(5 | 6) => ToolErrorCode::DatabaseBusy,
+            Some(3 | 8 | 23) => ToolErrorCode::PermissionDenied,
+            Some(1 | 11 | 17 | 26) => ToolErrorCode::IntegrityError,
+            Some(14) => ToolErrorCode::NotFound,
+            _ => ToolErrorCode::IoError,
+        },
+        sqlx::Error::ColumnNotFound(_)
+        | sqlx::Error::ColumnDecode { .. }
+        | sqlx::Error::Decode(_) => ToolErrorCode::IntegrityError,
+        sqlx::Error::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            ToolErrorCode::PermissionDenied
+        }
+        _ => ToolErrorCode::IoError,
+    };
+    assist_store_error(code)
+}
+
+pub(crate) fn assist_store_error(code: ToolErrorCode) -> ToolError {
+    let message = match code {
+        ToolErrorCode::Unsupported => "unsupported memory schema",
+        ToolErrorCode::IntegrityError => "invalid memory database or projection",
+        ToolErrorCode::DatabaseBusy => "memory database is busy",
+        ToolErrorCode::NotFound => "cannot open the configured memory database",
+        ToolErrorCode::PermissionDenied => "cannot access the configured memory database",
+        _ => "memory database read failed",
+    };
+    ToolError::new(code, "memory.assist.read", message)
 }
 
 /// Refuse legacy v1 databases without reading or modifying them (plan W3.7):

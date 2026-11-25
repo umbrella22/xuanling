@@ -57,6 +57,13 @@ struct Cli {
     #[arg(long)]
     compat_lenient_object_params: bool,
 
+    /// Start the isolated memory assist endpoint with a host-owned binding.
+    #[arg(long, value_name = "FILE", conflicts_with_all = [
+        "base_dir", "memory_db", "default_namespace", "tool_profile", "workspace_root",
+        "read_root", "compat_lenient_object_params"
+    ])]
+    memory_assist_config: Option<PathBuf>,
+
     /// Optional maintenance subcommand. Without a subcommand the binary runs
     /// the stdio MCP server.
     #[command(subcommand)]
@@ -109,6 +116,17 @@ async fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .try_init()
         .ok();
+
+    if let Some(path) = cli.memory_assist_config {
+        anyhow::ensure!(
+            cli.command.is_none(),
+            "memory assist cannot run maintenance commands"
+        );
+        let server = xuanling_mcp::AssistServer::from_config(path).await?;
+        let service = server.serve(rmcp::transport::stdio()).await?;
+        service.waiting().await?;
+        return Ok(());
+    }
 
     // Keep the CLI-supplied path unresolved for the stdio server. Opening (and
     // even creating the parent of) the default database is deferred until a

@@ -1,0 +1,8 @@
+- insert:
+    - id: xuanling-memory-assist
+      name: '@xuanling-rs/xuanling-dsh-memory/memory-assist.mjs'
+      config:
+        binary: !!js process.env.XUANLING_ASSIST_BINARY
+        agentConfig: !!js process.env.XUANLING_ASSIST_AGENT_CONFIG
+        controlConfig: !!js process.env.XUANLING_ASSIST_CONTROL_CONFIG
+        minimumApiTarget: !!js process.env.XUANLING_ASSIST_MIN_API_TARGET ? JSON.parse(process.env.XUANLING_ASSIST_MIN_API_TARGET) : undefined

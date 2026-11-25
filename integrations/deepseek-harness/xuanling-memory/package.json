@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-mcp-client": "^0.2.1-rc.2",
-    "@xuanling-rs/xuanling-mcp": "0.11.2"
+    "@xuanling-rs/xuanling-mcp": "0.11.2",
+    "@modelcontextprotocol/client": "2.2.0"
   },
   "files": [
     "LICENSE",
@@ -19,7 +20,10 @@
     "lazy-mcp-client.mjs",
     "mcp-result-adapter.mjs",
     "schema-adapter.mjs",
-    "schema-projection.mjs"
+    "schema-projection.mjs",
+    "memory-assist.mjs",
+    "memory-assist-approval.mjs",
+    "memory-assist.patch.yml"
   ],
   "dsh": {
     "bundle": {

@@ -11,10 +11,13 @@
 //! initialize/tools-list harness can be wired up; the system/path/fs/process/
 //! project/memory tools are added by W1-W6.
 
+mod assist;
+
 pub mod compat;
 pub mod handlers;
 pub mod profile;
 pub mod server;
 
+pub use assist::AssistServer;
 pub use profile::{ToolProfile, ToolProfileSelection};
 pub use server::XuanlingServer;

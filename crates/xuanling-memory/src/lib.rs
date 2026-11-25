@@ -21,6 +21,7 @@
 // only exposes the protocol-neutral trait plus deterministic test doubles —
 // no real model adapter ships with this crate, and no model installation flow
 // is provided anywhere.
+pub mod assist_case;
 #[cfg(feature = "experimental-embeddings")]
 pub mod embedder;
 pub mod error;

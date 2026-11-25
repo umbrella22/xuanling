@@ -2081,6 +2081,176 @@ async fn delete_fts(tx: &mut SqliteConnection, record_id: &str) -> Result<(), To
     Ok(())
 }
 
+impl super::AssistReadSnapshot {
+    /// Look up the digest of a specific committed version in an exact scope.
+    #[allow(clippy::result_large_err)]
+    pub async fn version_hash(
+        &mut self,
+        namespace: &str,
+        scope: &MemoryScope,
+        record_id: &str,
+        revision: u64,
+    ) -> Result<Option<String>, ToolError> {
+        let Ok(revision) = i64::try_from(revision) else {
+            return Ok(None);
+        };
+        sqlx::query_scalar(
+            "SELECT content_sha256 FROM memory_record_versions
+             WHERE record_id = ? AND revision = ? AND namespace = ? AND scope_key = ?",
+        )
+        .bind(record_id)
+        .bind(revision)
+        .bind(namespace)
+        .bind(scope.scope_key())
+        .fetch_optional(&mut self.connection)
+        .await
+        .map_err(super::assist_read_error)
+    }
+}
+
+impl super::AssistReadSnapshot {
+    /// Rank active solutions from the caller's exact, pre-authorized scopes.
+    /// Pages are a transport bound between SQLite and the matcher, not a
+    /// relevance cutoff. Ineligible rows never consume the result budget.
+    #[allow(clippy::result_large_err)]
+    pub async fn recall_cases(
+        &mut self,
+        namespace: &str,
+        scopes: &[MemoryScope],
+        hardware: Option<&crate::assist_case::HardwareCatalog>,
+        symptom: &str,
+        conditions: &[String],
+        automatic: bool,
+    ) -> Result<Vec<crate::assist_case::CaseHit>, ToolError> {
+        use crate::assist_case::CaseMatcher;
+        const PAGE_SIZE: usize = 64;
+        const RESULT_LIMIT: usize = 2;
+
+        let matcher = CaseMatcher::new(hardware, symptom, conditions, automatic);
+        if scopes.is_empty() || !matcher.eligible() {
+            return Ok(Vec::new());
+        }
+        let mut hits = Vec::new();
+        let mut last_id = String::new();
+        loop {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT h.record_id, h.scope_key, v.revision, v.content_sha256,
+                        COALESCE(v.title, '') AS title, v.content,
+                        (SELECT json_group_array(tag) FROM memory_record_tags t
+                          WHERE t.record_id = v.record_id AND t.revision = v.revision
+                            AND t.tag GLOB 'xl:*') AS tags_json
+                 FROM memory_record_heads h
+                 JOIN memory_record_versions v ON v.record_id = h.record_id
+                    AND v.revision = h.current_revision AND v.namespace = h.namespace
+                    AND v.scope_key = h.scope_key
+                 WHERE h.status = 'active' AND v.kind = 'solution' AND h.namespace = ",
+            );
+            query.push_bind(namespace).push(" AND h.scope_key IN (");
+            let mut values = query.separated(",");
+            for scope in scopes {
+                values.push_bind(scope.scope_key());
+            }
+            query
+                .push(") AND h.record_id > ")
+                .push_bind(&last_id)
+                .push(" ORDER BY h.record_id LIMIT ")
+                .push_bind(PAGE_SIZE as i64);
+            let rows = query
+                .build()
+                .fetch_all(&mut self.connection)
+                .await
+                .map_err(super::assist_read_error)?;
+            let count = rows.len();
+            for row in rows {
+                let candidate = case_row(row, scopes)?;
+                last_id.clone_from(&candidate.record_id);
+                if candidate.record_id.len() > 128
+                    || candidate.record_id.chars().any(char::is_control)
+                {
+                    continue;
+                }
+                if let Some(hit) = matcher.classify(candidate) {
+                    hits.push(hit);
+                    hits.sort_by(crate::assist_case::CaseHit::compare_priority);
+                    hits.truncate(RESULT_LIMIT);
+                }
+            }
+            if count < PAGE_SIZE {
+                break;
+            }
+            // Each batch gives cancellation and the outer request deadline a
+            // polling point even if SQLite and row conversion are both ready.
+            tokio::task::yield_now().await;
+        }
+        Ok(hits)
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn case_row(
+    row: sqlx::sqlite::SqliteRow,
+    scopes: &[MemoryScope],
+) -> Result<crate::assist_case::CaseRow, ToolError> {
+    use super::{assist_read_error, assist_store_error};
+    let key: String = row.try_get("scope_key").map_err(assist_read_error)?;
+    let scope = scopes
+        .iter()
+        .find(|scope| scope.scope_key() == key)
+        .ok_or_else(|| assist_store_error(ToolErrorCode::IntegrityError))?
+        .clone();
+    let revision: i64 = row.try_get("revision").map_err(assist_read_error)?;
+    let revision = u64::try_from(revision)
+        .ok()
+        .filter(|n| *n != 0)
+        .ok_or_else(|| assist_store_error(ToolErrorCode::IntegrityError))?;
+    let tags: String = row.try_get("tags_json").map_err(assist_read_error)?;
+    let tags = serde_json::from_str(&tags)
+        .map_err(|_| assist_store_error(ToolErrorCode::IntegrityError))?;
+    let content_sha256: String = row.try_get("content_sha256").map_err(assist_read_error)?;
+    if content_sha256.len() != 64 || !content_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(assist_store_error(ToolErrorCode::IntegrityError));
+    }
+    Ok(crate::assist_case::CaseRow {
+        scope,
+        revision,
+        content_sha256,
+        tags,
+        record_id: row.try_get("record_id").map_err(assist_read_error)?,
+        title: row.try_get("title").map_err(assist_read_error)?,
+        content: row.try_get("content").map_err(assist_read_error)?,
+    })
+}
+
+impl super::AssistReadSnapshot {
+    /// Tagged metadata for an exact reference. The caller interprets each
+    /// registered field and decides what may be projected to the host.
+    #[allow(clippy::result_large_err)]
+    pub async fn version_tags(
+        &mut self,
+        namespace: &str,
+        scope: &MemoryScope,
+        record_id: &str,
+        revision: u64,
+    ) -> Result<Vec<String>, ToolError> {
+        let Ok(revision) = i64::try_from(revision) else {
+            return Ok(Vec::new());
+        };
+        sqlx::query_scalar(
+            "SELECT t.tag FROM memory_record_versions v
+              JOIN memory_record_tags t ON t.record_id = v.record_id AND t.revision = v.revision
+             WHERE v.namespace = ? AND v.scope_key = ? AND v.record_id = ? AND v.revision = ?
+               AND t.tag GLOB 'xl:*' ORDER BY t.tag",
+        )
+        .bind(namespace)
+        .bind(scope.scope_key())
+        .bind(record_id)
+        .bind(revision)
+        .fetch_all(&mut self.connection)
+        .await
+        .map_err(super::assist_read_error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SHORT_SUBSTRING_SQL, SearchRankKey, compare_search_rank};

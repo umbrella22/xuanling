@@ -1845,6 +1845,61 @@ fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, McpError> {
         .map_err(|e| McpError::invalid_params(format!("invalid request arguments: {e}"), None))
 }
 
+/// Read-path entry point for the separately bound Memory Assist endpoint.
+pub(crate) async fn assist_search(
+    snapshot: &mut tk_memory::store::AssistReadSnapshot,
+    binding: &crate::assist::Binding,
+    input: crate::assist::SearchInput,
+) -> Result<CallToolResult, McpError> {
+    use crate::assist::{SearchMode, domain_failure, result};
+    use tk_memory::assist_case::HardwareCatalog;
+
+    let hardware: Option<HardwareCatalog> = binding
+        .hardware
+        .as_ref()
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|_| McpError::invalid_params("invalid host hardware catalog", None))?;
+    if hardware.as_ref().is_some_and(|catalog| !catalog.is_valid()) {
+        return Err(McpError::invalid_params(
+            "invalid host hardware catalog",
+            None,
+        ));
+    }
+    let scopes: Vec<_> = std::iter::once(binding.project_scope())
+        .chain(binding.read_scopes.iter().cloned())
+        .collect();
+    let hits = snapshot
+        .recall_cases(
+            &binding.namespace,
+            &scopes,
+            hardware.as_ref(),
+            &input.symptom,
+            &input.conditions,
+            matches!(input.mode, SearchMode::Automatic),
+        )
+        .await;
+    match hits {
+        Ok(hits) => {
+            const MAX_PROJECTED_BYTES: usize = 8 * 1024;
+            let value = serde_json::json!({"items": hits});
+            if serde_json::to_vec(&value)
+                .expect("case projection serializes")
+                .len()
+                > MAX_PROJECTED_BYTES
+            {
+                return domain_failure(tk_memory::ToolError::new(
+                    tk_memory::ToolErrorCode::IntegrityError,
+                    "memory.assist.search",
+                    "projected response exceeds the assist budget",
+                ));
+            }
+            result(value)
+        }
+        Err(error) => domain_failure(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

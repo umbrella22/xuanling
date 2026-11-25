@@ -236,6 +236,9 @@ test("bundle manifests declare the dsh bundle and pin the npm version", () => {
           "mcp-result-adapter.mjs",
           "schema-adapter.mjs",
           "schema-projection.mjs",
+          "memory-assist.mjs",
+          "memory-assist-approval.mjs",
+          "memory-assist.patch.yml",
         ]
       : bundle === "xuanling-tools-replace"
         ? [
