@@ -2,20 +2,26 @@
 //!
 //! Successful commands print one JSON line on stdout (`--format text` prints a
 //! human-readable form); errors print one JSON line on stderr and exit 1.
-//! Idempotent no-ops (`NOT_STOPPED`, `ALREADY_ACKED`, `DUPLICATE_OK`) print
-//! their JSON on stdout and exit 0. `unread --format hook` always exits 0.
+//! Idempotent no-ops (`NOT_STOPPED`, `ALREADY_ACKED`) print their JSON on
+//! stdout and exit 0. `unread --format hook` always exits 0. `serve` prints a
+//! single readiness line with the bound address, then one stderr JSON line
+//! per frame (metadata only).
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use xuanling_peer::PeerError;
 use xuanling_peer::control;
+use xuanling_peer::daemon::{self, Daemon};
 use xuanling_peer::datadir::DataDir;
 use xuanling_peer::hook;
 use xuanling_peer::mailbox::{Mailbox, Summary, UNTRUSTED_LABEL};
-use xuanling_peer::schema::Message;
+use xuanling_peer::schema::{Draft, Kind, Message};
+use xuanling_peer::transport::{self, LoopbackTransport};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -82,12 +88,12 @@ enum Command {
     Send {
         #[command(flatten)]
         dir: DataDirArg,
-        #[arg(long)]
-        to: String,
-        #[arg(long)]
-        kind: String,
-        #[arg(long)]
-        title: String,
+        #[arg(long, required_unless_present = "retry")]
+        to: Option<String>,
+        #[arg(long, required_unless_present = "retry")]
+        kind: Option<String>,
+        #[arg(long, required_unless_present = "retry")]
+        title: Option<String>,
         /// Read the body from this file (`-` for stdin).
         #[arg(long, conflicts_with = "body")]
         body_file: Option<PathBuf>,
@@ -100,7 +106,7 @@ enum Command {
         #[arg(long)]
         in_reply_to: Option<String>,
         /// Retry delivery of an existing outgoing message id.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["to", "kind", "title", "body", "body_file", "refs", "in_reply_to"])]
         retry: Option<String>,
     },
     /// List message metadata (never bodies).
@@ -180,6 +186,8 @@ enum PeersCommand {
 enum Output {
     Json(Value),
     Text(String),
+    /// The command already printed what it needed to.
+    Done,
 }
 
 fn main() -> ExitCode {
@@ -202,6 +210,7 @@ fn main() -> ExitCode {
             println!("{text}");
             ExitCode::SUCCESS
         }
+        Ok(Output::Done) => ExitCode::SUCCESS,
         Err(error) if error.code.is_benign() => {
             let mut value = error.to_json();
             value["ok"] = Value::Bool(true);
@@ -238,6 +247,49 @@ fn run(command: Command) -> Result<Output, PeerError> {
         } => {
             let peers = dir.mailbox()?.peers()?;
             Ok(Output::Json(json!({"ok": true, "peers": peers.peers})))
+        }
+        Command::Serve {
+            dir,
+            listen,
+            notify,
+        } => serve(&dir, &listen, notify),
+        Command::Send {
+            dir,
+            to,
+            kind,
+            title,
+            body_file,
+            body,
+            refs,
+            in_reply_to,
+            retry,
+        } => {
+            let mailbox = dir.mailbox()?;
+            let transport = LoopbackTransport::default();
+            let outcome = match retry {
+                Some(id) => transport::retry(&mailbox, &id, &transport)?,
+                None => {
+                    let limit = mailbox.limits()?.max_message_bytes;
+                    let body = match (body, body_file) {
+                        (Some(body), _) => body,
+                        (None, Some(path)) => read_body(&path, limit)?,
+                        (None, None) => String::new(),
+                    };
+                    let draft = Draft {
+                        from: String::new(),
+                        to: to.unwrap_or_default(),
+                        kind: Some(Kind::parse(&kind.unwrap_or_default())?),
+                        title: title.unwrap_or_default(),
+                        body,
+                        refs,
+                        in_reply_to,
+                    };
+                    transport::send(&mailbox, draft, &transport)?
+                }
+            };
+            let mut value = serde_json::to_value(outcome).unwrap_or(Value::Null);
+            value["ok"] = Value::Bool(true);
+            Ok(Output::Json(value))
         }
         Command::List { dir, all, format } => {
             let list = dir.mailbox()?.list(all)?;
@@ -286,10 +338,85 @@ fn run(command: Command) -> Result<Output, PeerError> {
             value["ok"] = Value::Bool(true);
             Ok(Output::Json(value))
         }
-        Command::Serve { .. } => Err(PeerError::not_implemented("serve")),
-        Command::Send { .. } => Err(PeerError::not_implemented("send")),
         Command::Mcp { .. } => Err(PeerError::not_implemented("mcp")),
     }
+}
+
+fn serve(dir: &DataDirArg, listen: &str, notify: bool) -> Result<Output, PeerError> {
+    if notify {
+        return Err(PeerError::not_implemented("serve --notify"));
+    }
+    let mailbox = dir.mailbox()?;
+    mailbox.verify()?;
+    let listener = daemon::bind(listen)?;
+    let addr = listener
+        .local_addr()
+        .map_err(|error| PeerError::storage("read listen address", &error))?;
+    let daemon = Arc::new(Daemon::new(mailbox));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| PeerError::storage("start runtime", &error))?;
+    runtime.block_on(async move {
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "event": "listening",
+                "name": daemon.name(),
+                "addr": addr.to_string(),
+                "port": addr.port(),
+            })
+        );
+        tokio::select! {
+            result = daemon::run(daemon.clone(), listener) => result,
+            () = shutdown_signal() => Ok(()),
+        }
+    })?;
+    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+    Ok(Output::Done)
+}
+
+#[cfg(unix)]
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut terminate) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Read a body file without buffering more than `limit + 1` bytes.
+fn read_body(path: &Path, limit: usize) -> Result<String, PeerError> {
+    let mut bytes = Vec::new();
+    let cap = (limit as u64).saturating_add(1);
+    let read = if path == Path::new("-") {
+        std::io::stdin().lock().take(cap).read_to_end(&mut bytes)
+    } else {
+        std::fs::File::open(path).and_then(|file| file.take(cap).read_to_end(&mut bytes))
+    };
+    read.map_err(|error| {
+        PeerError::invalid_argument(format!("cannot read body file: {error}"))
+            .with("field", "body_file")
+    })?;
+    if bytes.len() > limit {
+        return Err(xuanling_peer::limits::too_large(limit, bytes.len()));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        PeerError::invalid_argument("body file is not UTF-8").with("field", "body_file")
+    })
 }
 
 fn summaries_text(list: &[Summary]) -> String {

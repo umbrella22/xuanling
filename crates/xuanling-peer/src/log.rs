@@ -66,8 +66,11 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
         code: ErrorCode,
+        /// Frame size in bytes (the declared size when the frame was not read).
         size: u64,
-        sha256: String,
+        /// SHA-256 of the frame bytes; absent when the frame was not read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
     },
     Read {
         id: String,
