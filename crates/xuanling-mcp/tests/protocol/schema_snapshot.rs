@@ -36,6 +36,7 @@ fn fetch_tools() -> Vec<Value> {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .arg("--unrestricted")
         .arg("--memory-db")
         .arg(db_dir.path().join("snapshot.db"));
     let mut child = cmd.spawn().expect("spawn xuanling-mcp");

@@ -12,6 +12,7 @@ use xuanling_toolkit::{InvocationContext, PathContext, fs};
 fn ctx() -> InvocationContext {
     InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
 }

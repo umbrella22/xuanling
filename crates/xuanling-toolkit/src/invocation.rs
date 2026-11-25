@@ -119,14 +119,19 @@ pub struct InvocationContext {
 pub type CancelFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl InvocationContext {
-    /// A context bound to `state`. ChangeSet ids, session ids and list
-    /// cursors issued through this context are only resolvable through
-    /// contexts sharing the same state.
-    pub fn new(path_context: PathContext, state: ToolkitState) -> Self {
+    /// A context bound to `state` with an explicit filesystem scope (0.12.0:
+    /// the scope has no default). ChangeSet ids, session ids and list cursors
+    /// issued through this context are only resolvable through contexts
+    /// sharing the same state.
+    pub fn new(
+        path_context: PathContext,
+        filesystem_scope: FilesystemScope,
+        state: ToolkitState,
+    ) -> Self {
         Self {
             cancellation: Arc::new(NoCancellation),
             path_context,
-            filesystem_scope: FilesystemScope::Unrestricted,
+            filesystem_scope,
             state,
             default_namespace: None,
         }

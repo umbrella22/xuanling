@@ -40,6 +40,7 @@ async fn minimal_environment_spawn_failure_has_non_secret_remediation() {
     let error = process_run(
         &InvocationContext::new(
             PathContext::new(PathBuf::from(".")),
+            xuanling_toolkit::FilesystemScope::Unrestricted,
             crate::support::state(),
         ),
         &ProcessRunRequest {

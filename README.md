@@ -109,8 +109,10 @@ selection, so a hidden tool cannot be called by name.
 
 ### Filesystem safety
 
-XuanLing filesystem access is unrestricted when neither capability flag is supplied. Production
-hosts should declare at least one root:
+Since 0.12.0, when no capability flag is supplied the server is contained in its launch (startup)
+working directory as the single workspace root. Full filesystem access requires the explicit
+`--unrestricted` flag, which conflicts with `--workspace-root` and `--read-root`. Production hosts
+should declare their roots explicitly:
 
 - `--workspace-root <PATH>` is repeatable and grants read/write/delete access plus child-process
   working-directory admission inside the root.

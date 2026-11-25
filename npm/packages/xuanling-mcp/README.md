@@ -120,8 +120,10 @@ Changing profiles requires restarting the server process.
   plus child-process working-directory admission inside the root.
 - `--read-root <PATH>` is repeatable and grants read/list/search/hash access
   while rejecting writes, deletion, and child-process working directories.
-- With neither flag, XuanLing filesystem access is unrestricted. Supplying only
-  `--read-root` creates a read-only deployment.
+- Since 0.12.0, with neither flag the server is contained in its launch
+  working directory as the single workspace root. Full access requires the
+  explicit `--unrestricted` flag, which conflicts with both root flags.
+  Supplying only `--read-root` creates a read-only deployment.
 - In a contained deployment, `--base-dir` defaults to the first
   `--workspace-root`; `--base-dir` is a relative-path context, not a sandbox.
 
@@ -170,6 +172,7 @@ rows.
 --base-dir <PATH>                  Base directory for relative tool paths (not a sandbox)
 --workspace-root <PATH>            Repeatable read/write/delete capability root
 --read-root <PATH>                 Repeatable read-only capability root
+--unrestricted                     Full filesystem access (default: launch-dir workspace root)
 --memory-db <PATH>                 Shared SQLite memory database (default: ~/.xuanling/memory.db)
 --default-namespace <VALUE>        Namespace used when a memory request omits one
 --sqlite-busy-timeout-ms <NUMBER>  SQLite busy timeout (default: 5000)

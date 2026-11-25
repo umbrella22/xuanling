@@ -105,8 +105,9 @@ xuanling-mcp --version
   工作目录。
 - `--read-root <PATH>` 可重复，只允许读取、列出、搜索和计算 hash；拒绝写入、删除和设置
   子进程工作目录。
-- 两个 flag 都未提供时，XuanLing 文件系统访问不受限制。仅提供 `--read-root` 时为只读
-  部署。
+- 自 0.12.0 起，两个 flag 都未提供时，服务器以启动工作目录作为唯一 workspace root；
+  完全访问必须显式传入 `--unrestricted`（与两个 root flag 互斥）。仅提供 `--read-root`
+  时为只读部署。
 - 在配置了 capability root 的部署中，`--base-dir` 默认取第一个 `--workspace-root`；
   `--base-dir` 只是相对路径解析上下文，不是 sandbox。
 
@@ -148,6 +149,7 @@ canonical row。
 --base-dir <PATH>                  相对工具路径的解析上下文（不是 sandbox）
 --workspace-root <PATH>            可重复的读写删除 capability root
 --read-root <PATH>                 可重复的只读 capability root
+--unrestricted                     完全文件系统访问（默认：启动目录为 workspace root）
 --memory-db <PATH>                 共享 SQLite Memory 数据库（默认：~/.xuanling/memory.db）
 --default-namespace <VALUE>        Memory 请求省略 namespace 时使用的默认值
 --sqlite-busy-timeout-ms <NUMBER>  SQLite busy timeout（默认 5000）

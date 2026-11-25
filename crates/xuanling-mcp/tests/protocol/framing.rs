@@ -34,6 +34,7 @@ impl Server {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .arg("--unrestricted")
             .arg("--memory-db")
             .arg(db_dir.path().join("framing.db"));
         let mut child = cmd.spawn().expect("spawn xuanling-mcp");

@@ -1174,9 +1174,12 @@ pub(crate) async fn dispatch(
         Err(error) => return run::<Value>(Err(error)),
     };
     let cancellation = DispatchCancellation::new(rmcp_ctx.ct.clone(), timeout_hint_ms);
-    let mut tk_ctx = InvocationContext::new(path_context.clone(), toolkit.clone())
-        .with_cancellation(cancellation.handle())
-        .with_filesystem_scope(filesystem_scope.clone());
+    let mut tk_ctx = InvocationContext::new(
+        path_context.clone(),
+        filesystem_scope.clone(),
+        toolkit.clone(),
+    )
+    .with_cancellation(cancellation.handle());
     if let Some(ns) = default_namespace {
         tk_ctx = tk_ctx.with_default_namespace(ns);
     }

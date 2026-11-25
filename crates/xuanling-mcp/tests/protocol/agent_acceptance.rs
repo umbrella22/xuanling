@@ -86,6 +86,7 @@ impl Peer {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .arg("--unrestricted")
             .arg("--memory-db")
             .arg(&db);
         enforce_isolated_memory_db(&cmd);
@@ -353,6 +354,7 @@ fn a6_cross_client_shared_memory() {
     cmd1.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .arg("--unrestricted")
         .arg("--memory-db")
         .arg(&db);
     enforce_isolated_memory_db(&cmd1);
@@ -410,6 +412,7 @@ fn a6_cross_client_shared_memory() {
     cmd2.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .arg("--unrestricted")
         .arg("--memory-db")
         .arg(&db);
     enforce_isolated_memory_db(&cmd2);

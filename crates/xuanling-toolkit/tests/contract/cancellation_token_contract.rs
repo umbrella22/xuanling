@@ -12,6 +12,7 @@ use xuanling_toolkit::{InvocationContext, PathContext, ToolErrorCode};
 fn ctx(token: CancellationToken) -> InvocationContext {
     InvocationContext::new(
         PathContext::new(PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation_token(token)

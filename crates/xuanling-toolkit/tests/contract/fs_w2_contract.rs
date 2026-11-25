@@ -22,6 +22,7 @@ use xuanling_toolkit::{PathContext, ToolErrorCode};
 fn ctx(base: &str) -> InvocationContext {
     InvocationContext::new(
         PathContext::new(PathBuf::from(base)),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
 }
@@ -357,6 +358,7 @@ fn edit_diff_projection_defaults_to_present() {
 fn ctx_cancel(base: &str, cancel: ManualCancellation) -> InvocationContext {
     InvocationContext::new(
         PathContext::new(PathBuf::from(base)),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(cancel))
@@ -623,6 +625,7 @@ fn byte_bounded_search_stops_after_one_lookahead_match() {
     let checks_before_second_file_scan = 1 + 2 + 1;
     let bounded_ctx = InvocationContext::new(
         PathContext::new(dir.path().to_path_buf()),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(CancelAfterChecks::new(
@@ -650,6 +653,7 @@ fn byte_bounded_search_stops_after_one_lookahead_match() {
 
     let control_ctx = InvocationContext::new(
         PathContext::new(dir.path().to_path_buf()),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(CancelAfterChecks::new(

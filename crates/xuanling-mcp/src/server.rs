@@ -60,10 +60,6 @@ pub(crate) enum MemoryHandle {
 }
 
 impl MemoryHandle {
-    fn none() -> Self {
-        Self::None
-    }
-
     fn ready(memory: Option<MemoryStore>) -> Self {
         memory.map_or(Self::None, Self::Ready)
     }
@@ -210,35 +206,9 @@ pub struct XuanlingServer {
     compat_lenient_object_params: bool,
 }
 
-impl Default for XuanlingServer {
-    fn default() -> Self {
-        let tool_profiles = ToolProfileSelection::default();
-        let catalog = CatalogState::for_profiles(&tool_profiles);
-        Self {
-            memory: MemoryHandle::none(),
-            path_context: PathContext::default(),
-            filesystem_scope: FilesystemScope::Unrestricted,
-            toolkit: default_toolkit_state(),
-            default_namespace: None,
-            tool_profiles,
-            catalog,
-            compat_lenient_object_params: false,
-        }
-    }
-}
-
+// 0.12.0: no `Default`, `new()`, `with_memory()` or `with_config()`. Every
+// constructor takes an explicit `FilesystemScope`.
 impl XuanlingServer {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_memory(memory: MemoryStore) -> Self {
-        Self {
-            memory: MemoryHandle::Ready(memory),
-            ..Self::default()
-        }
-    }
-
     /// Build a server whose memory database is opened on the first memory
     /// tool call. `memory_db=None` defers default-path resolution as well, so
     /// a missing HOME/USERPROFILE only affects memory calls, not startup.
@@ -256,22 +226,6 @@ impl XuanlingServer {
             filesystem_scope,
             default_namespace,
             tool_profiles,
-        )
-    }
-
-    /// Build the server with memory plus CLI-supplied path resolution context
-    /// and default namespace (plan §9.1 flags).
-    pub fn with_config(
-        memory: Option<MemoryStore>,
-        path_context: PathContext,
-        default_namespace: Option<String>,
-    ) -> Self {
-        Self::with_capabilities_and_profiles(
-            memory,
-            path_context,
-            FilesystemScope::Unrestricted,
-            default_namespace,
-            ToolProfileSelection::default(),
         )
     }
 
@@ -415,19 +369,8 @@ impl ServerHandler for XuanlingServer {
         info
     }
 
-    /// Only legacy protocol revisions. rmcp's default advertises every known
-    /// version, which makes modern-era clients (e.g. ZCode) negotiate
-    /// `2026-07-28` and then validate `tools/list` against the strict modern
-    /// wire schema — `resultType` plus the `ttlMs`/`cacheScope` result fields
-    /// this server does not emit — failing the whole connection and leaving
-    /// zero tools registered. Regression test: `tests/protocol/handshake.rs`.
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
-        Cow::Owned(vec![
-            ProtocolVersion::V_2024_11_05,
-            ProtocolVersion::V_2025_03_26,
-            ProtocolVersion::V_2025_06_18,
-            ProtocolVersion::V_2025_11_25,
-        ])
+        legacy_protocol_versions()
     }
 
     fn list_tools(
@@ -508,6 +451,24 @@ impl ServerHandler for XuanlingServer {
     }
 }
 
+/// Only legacy protocol revisions. rmcp's default advertises every known
+/// version, which makes modern-era clients (e.g. ZCode) negotiate
+/// `2026-07-28` and then validate `tools/list` against the strict modern
+/// wire schema — `resultType` plus the `ttlMs`/`cacheScope` result fields
+/// this server does not emit — failing the whole connection and leaving
+/// zero tools registered. Regression test: `tests/protocol/handshake.rs`.
+///
+/// Shared by [`XuanlingServer`] and the memory assist endpoint so both
+/// stdio servers negotiate the same revisions.
+pub(crate) fn legacy_protocol_versions() -> Cow<'static, [ProtocolVersion]> {
+    Cow::Owned(vec![
+        ProtocolVersion::V_2024_11_05,
+        ProtocolVersion::V_2025_03_26,
+        ProtocolVersion::V_2025_06_18,
+        ProtocolVersion::V_2025_11_25,
+    ])
+}
+
 /// Artifact root used when no `XUANLING_ARTIFACT_DIR` is configured.
 pub fn default_artifact_root() -> PathBuf {
     std::env::temp_dir().join("xuanling-mcp-artifacts")
@@ -571,7 +532,12 @@ mod tests {
 
     #[test]
     fn server_clones_share_the_profiled_catalog() {
-        let server = XuanlingServer::default();
+        let server = XuanlingServer::with_capabilities(
+            None,
+            PathContext::default(),
+            FilesystemScope::Unrestricted,
+            None,
+        );
         let cloned = server.clone();
         assert!(Arc::ptr_eq(&server.catalog, &cloned.catalog));
     }

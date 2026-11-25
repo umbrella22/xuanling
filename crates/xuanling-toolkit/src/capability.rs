@@ -47,9 +47,13 @@ impl PathAccess {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+/// Which filesystem paths server-opened operations may touch.
+///
+/// 0.12.0: there is no default. Every [`InvocationContext`](crate::InvocationContext)
+/// is built with an explicit scope; choose `Unrestricted` deliberately.
+#[derive(Clone, Debug)]
 pub enum FilesystemScope {
-    #[default]
+    /// No capability roots: any path the OS permits.
     Unrestricted,
     Workspace(WorkspaceScope),
 }

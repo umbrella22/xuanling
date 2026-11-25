@@ -10,6 +10,7 @@ use xuanling_toolkit::{InvocationContext, PathContext, ToolErrorCode};
 fn ctx() -> InvocationContext {
     InvocationContext::new(
         PathContext::new(PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
 }

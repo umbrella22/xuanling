@@ -82,6 +82,7 @@ fn descendant_helper_stage(lease_path: &std::path::Path) -> PipelineStage {
 fn ctx() -> InvocationContext {
     InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
 }
@@ -411,6 +412,7 @@ async fn process_output_is_complete_without_server_cap() {
     let cancel = ManualCancellation::new();
     let ctx = InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(cancel.clone()));
@@ -450,6 +452,7 @@ async fn process_cancel_settles_tee_and_stdin_workers() {
     let cancel = ManualCancellation::new();
     let ctx = InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(cancel.clone()));
@@ -501,6 +504,7 @@ async fn mcp_cancellation_terminates_direct_child_and_drains_output() {
     let cancel = ManualCancellation::new();
     let ctx = InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(cancel.clone()));
@@ -574,6 +578,7 @@ async fn cancel_terminates_process_group_on_unix() {
     let cancel = ManualCancellation::new();
     let ctx = InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(cancel.clone()));
@@ -643,6 +648,7 @@ async fn cancel_terminates_job_tree_on_windows() {
     let cancel = ManualCancellation::new();
     let ctx = InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(cancel.clone()));

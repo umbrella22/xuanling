@@ -20,8 +20,6 @@ use tokio::sync::Mutex;
 use xuanling_memory::{ToolError, ToolErrorCode};
 use xuanling_memory::{scope::MemoryScope, store::AssistReadSnapshot};
 
-use crate::XuanlingServer;
-
 #[path = "assist_control.rs"]
 mod control;
 
@@ -366,7 +364,7 @@ impl ServerHandler for AssistServer {
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
-        XuanlingServer::new().supported_protocol_versions()
+        crate::server::legacy_protocol_versions()
     }
 
     async fn list_tools(

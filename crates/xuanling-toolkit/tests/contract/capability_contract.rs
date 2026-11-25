@@ -15,8 +15,11 @@ use xuanling_toolkit::process::{
 use xuanling_toolkit::{FilesystemScope, InvocationContext, PathContext, ToolErrorCode};
 
 fn contained(root: &std::path::Path) -> InvocationContext {
-    InvocationContext::new(PathContext::new(root), crate::support::state())
-        .with_filesystem_scope(FilesystemScope::workspace(root).expect("valid workspace scope"))
+    InvocationContext::new(
+        PathContext::new(root),
+        FilesystemScope::workspace(root).expect("valid workspace scope"),
+        crate::support::state(),
+    )
 }
 
 #[cfg(feature = "test-fixtures")]
@@ -196,10 +199,11 @@ fn workspace_scope_freezes_an_internal_context_base_alias_before_mutation() {
     if !create_directory_symlink(&physical_base, &alias) {
         return;
     }
-    let ctx = InvocationContext::new(PathContext::new(&alias), crate::support::state())
-        .with_filesystem_scope(
-            FilesystemScope::workspace(workspace.path()).expect("valid workspace scope"),
-        );
+    let ctx = InvocationContext::new(
+        PathContext::new(&alias),
+        FilesystemScope::workspace(workspace.path()).expect("valid workspace scope"),
+        crate::support::state(),
+    );
 
     fs_write_text(
         &ctx,
@@ -747,7 +751,11 @@ fn entry_suffixes() -> [String; 2] {
 fn unrestricted_nofollow_entry_tools_ignore_directory_symlink_suffixes() {
     let workspace = tempfile::tempdir().expect("workspace");
     let outside = tempfile::tempdir().expect("outside");
-    let ctx = InvocationContext::new(PathContext::new(workspace.path()), crate::support::state());
+    let ctx = InvocationContext::new(
+        PathContext::new(workspace.path()),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
+        crate::support::state(),
+    );
 
     for (index, suffix) in entry_suffixes().into_iter().enumerate() {
         let target = outside.path().join(format!("target-{index}"));
@@ -849,7 +857,11 @@ fn nofollow_entry_tools_do_not_strip_a_regular_file_suffix() {
         let ctx = if ctx_factory {
             contained(workspace.path())
         } else {
-            InvocationContext::new(PathContext::new(workspace.path()), crate::support::state())
+            InvocationContext::new(
+                PathContext::new(workspace.path()),
+                xuanling_toolkit::FilesystemScope::Unrestricted,
+                crate::support::state(),
+            )
         };
         let locator = format!("{}{}", path.to_string_lossy(), std::path::MAIN_SEPARATOR);
 
@@ -1067,7 +1079,11 @@ fn unrestricted_list_applies_gitignore_in_a_non_git_workspace() {
     std::fs::write(workspace.path().join("visible.txt"), "visible").expect("visible fixture");
 
     let result = fs_list(
-        &InvocationContext::new(PathContext::new(workspace.path()), crate::support::state()),
+        &InvocationContext::new(
+            PathContext::new(workspace.path()),
+            xuanling_toolkit::FilesystemScope::Unrestricted,
+            crate::support::state(),
+        ),
         &FsListRequest {
             path: ".".to_string(),
             base_dir: None,
@@ -1349,10 +1365,11 @@ async fn contained_processes_default_to_the_invocation_base_dir() {
     let workspace = tempfile::tempdir().expect("workspace");
     let nested = workspace.path().join("nested");
     std::fs::create_dir(&nested).expect("nested workspace dir");
-    let ctx = InvocationContext::new(PathContext::new(&nested), crate::support::state())
-        .with_filesystem_scope(
-            FilesystemScope::workspace(workspace.path()).expect("workspace scope"),
-        );
+    let ctx = InvocationContext::new(
+        PathContext::new(&nested),
+        FilesystemScope::workspace(workspace.path()).expect("workspace scope"),
+        crate::support::state(),
+    );
     let helper = process_tree_helper();
 
     let run = process_run(
@@ -1450,6 +1467,7 @@ async fn unrestricted_process_with_omitted_cwd_inherits_the_server_cwd() {
     );
     let ctx = InvocationContext::new(
         PathContext::new(locator_base.path()),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     );
 
@@ -1483,8 +1501,11 @@ async fn unrestricted_process_with_omitted_cwd_inherits_the_server_cwd() {
 async fn contained_invocation_cannot_execute_session_opened_with_outside_cwd() {
     let workspace = tempfile::tempdir().expect("workspace");
     let outside = tempfile::tempdir().expect("outside");
-    let unrestricted =
-        InvocationContext::new(PathContext::new(workspace.path()), crate::support::state());
+    let unrestricted = InvocationContext::new(
+        PathContext::new(workspace.path()),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
+        crate::support::state(),
+    );
     let opened = session_open(
         &unrestricted,
         &SessionOpenRequest {
@@ -1529,8 +1550,11 @@ fn contained_invocation_cannot_finish_changeset_registered_outside_scope() {
     let outside = tempfile::tempdir().expect("outside");
     let rollback_target = outside.path().join("rollback.txt");
     std::fs::write(&rollback_target, "before").expect("rollback fixture");
-    let unrestricted =
-        InvocationContext::new(PathContext::new(workspace.path()), crate::support::state());
+    let unrestricted = InvocationContext::new(
+        PathContext::new(workspace.path()),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
+        crate::support::state(),
+    );
 
     let rollback_change = fs_edit(
         &unrestricted,
@@ -1611,11 +1635,12 @@ fn multi_root_scope_reads_and_writes_every_root_and_rejects_outside() {
     std::fs::write(root_b.path().join("b.txt"), "b").expect("b fixture");
     let outside_file = outside.path().join("out.txt");
     std::fs::write(&outside_file, "out").expect("outside fixture");
-    let ctx = InvocationContext::new(PathContext::new(root_a.path()), crate::support::state())
-        .with_filesystem_scope(
-            FilesystemScope::workspace_roots([root_a.path(), root_b.path()])
-                .expect("multi-root workspace scope"),
-        );
+    let ctx = InvocationContext::new(
+        PathContext::new(root_a.path()),
+        FilesystemScope::workspace_roots([root_a.path(), root_b.path()])
+            .expect("multi-root workspace scope"),
+        crate::support::state(),
+    );
 
     let a = read_text(
         &ctx,
@@ -1707,11 +1732,12 @@ fn read_only_root_allows_reads_and_rejects_writes_and_removal() {
     let upstream = tempfile::tempdir().expect("read-only root");
     let frozen = upstream.path().join("frozen.txt");
     std::fs::write(&frozen, "frozen").expect("upstream fixture");
-    let ctx = InvocationContext::new(PathContext::new(workspace.path()), crate::support::state())
-        .with_filesystem_scope(
-            FilesystemScope::workspace_with_read_roots([workspace.path()], [upstream.path()])
-                .expect("write + read root scope"),
-        );
+    let ctx = InvocationContext::new(
+        PathContext::new(workspace.path()),
+        FilesystemScope::workspace_with_read_roots([workspace.path()], [upstream.path()])
+            .expect("write + read root scope"),
+        crate::support::state(),
+    );
 
     let read = read_text(
         &ctx,
@@ -1784,14 +1810,15 @@ async fn read_only_scope_without_write_roots_rejects_writes_and_process_cwd() {
     let upstream = tempfile::tempdir().expect("read-only root");
     let frozen = upstream.path().join("frozen.txt");
     std::fs::write(&frozen, "frozen").expect("upstream fixture");
-    let ctx = InvocationContext::new(PathContext::new(upstream.path()), crate::support::state())
-        .with_filesystem_scope(
-            FilesystemScope::workspace_with_read_roots(
-                std::iter::empty::<&std::path::Path>(),
-                [upstream.path()],
-            )
-            .expect("read-only scope"),
-        );
+    let ctx = InvocationContext::new(
+        PathContext::new(upstream.path()),
+        FilesystemScope::workspace_with_read_roots(
+            std::iter::empty::<&std::path::Path>(),
+            [upstream.path()],
+        )
+        .expect("read-only scope"),
+        crate::support::state(),
+    );
 
     let read = read_text(
         &ctx,

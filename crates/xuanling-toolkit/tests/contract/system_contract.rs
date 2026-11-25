@@ -11,6 +11,7 @@ use xuanling_toolkit::{InvocationContext, NoCancellation, PathContext};
 fn ctx() -> InvocationContext {
     InvocationContext::new(
         PathContext::new(std::path::PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
     .with_cancellation(Arc::new(NoCancellation))

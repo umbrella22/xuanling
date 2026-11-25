@@ -65,6 +65,7 @@ impl Peer {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .arg("--unrestricted")
             .arg("--memory-db")
             .arg(&db);
         enforce_isolated_memory_db(&cmd);

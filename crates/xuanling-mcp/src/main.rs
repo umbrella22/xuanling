@@ -40,7 +40,8 @@ struct Cli {
 
     /// Restrict server-opened filesystem write paths to these directories
     /// (repeatable, ADR 0029). Reads are additionally permitted inside
-    /// `--read-root` directories. With neither flag the scope is unrestricted.
+    /// `--read-root` directories. With neither flag (and no `--unrestricted`)
+    /// the scope is the startup working directory.
     #[arg(long, value_name = "PATH")]
     workspace_root: Vec<PathBuf>,
 
@@ -49,6 +50,13 @@ struct Cli {
     /// delete, or use them as a child process cwd.
     #[arg(long, value_name = "PATH")]
     read_root: Vec<PathBuf>,
+
+    /// Allow server-opened filesystem operations on any path the OS permits.
+    /// 0.12.0: this is no longer the default; without it the server is
+    /// contained in the startup working directory. Conflicts with
+    /// `--workspace-root` and `--read-root`.
+    #[arg(long, conflicts_with_all = ["workspace_root", "read_root"])]
+    unrestricted: bool,
 
     /// ZCode compatibility shim (C-16): accept JSON-encoded STRINGS for
     /// parameters whose schema resolves to an object (the ZCode host's
@@ -150,8 +158,19 @@ async fn main() -> anyhow::Result<()> {
     let default_namespace = cli.default_namespace;
     let tool_profiles = ToolProfileSelection::new(cli.tool_profile);
 
-    let filesystem_scope = if cli.workspace_root.is_empty() && cli.read_root.is_empty() {
+    let filesystem_scope = if cli.unrestricted {
         FilesystemScope::Unrestricted
+    } else if cli.workspace_root.is_empty() && cli.read_root.is_empty() {
+        // 0.12.0: contained in the startup cwd unless `--unrestricted`.
+        let cwd = std::env::current_dir().map_err(|error| {
+            anyhow::anyhow!(
+                "cannot determine the startup working directory for the default \
+                 workspace root ({error}); pass --workspace-root or --unrestricted"
+            )
+        })?;
+        FilesystemScope::workspace(&cwd).map_err(|error| {
+            anyhow::anyhow!("invalid default workspace root {}: {error}", cwd.display())
+        })?
     } else {
         FilesystemScope::workspace_with_read_roots(&cli.workspace_root, &cli.read_root).map_err(
             |error| anyhow::anyhow!("invalid --workspace-root/--read-root configuration: {error}"),
@@ -171,15 +190,18 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("invalid toolkit configuration: {error}"))?;
     let toolkit = xuanling_toolkit::ToolkitState::new(toolkit_config);
     if filesystem_scope.is_contained() {
-        xuanling_toolkit::InvocationContext::new(path_context.clone(), toolkit.clone())
-            .with_filesystem_scope(filesystem_scope.clone())
-            .resolve_path(
-                &PathBuf::from("."),
-                None,
-                xuanling_toolkit::PathAccess::Read,
-                "cli.base_dir",
-            )
-            .map_err(|error| anyhow::anyhow!("--base-dir is outside --workspace-root: {error}"))?;
+        xuanling_toolkit::InvocationContext::new(
+            path_context.clone(),
+            filesystem_scope.clone(),
+            toolkit.clone(),
+        )
+        .resolve_path(
+            &PathBuf::from("."),
+            None,
+            xuanling_toolkit::PathAccess::Read,
+            "cli.base_dir",
+        )
+        .map_err(|error| anyhow::anyhow!("--base-dir is outside --workspace-root: {error}"))?;
     }
 
     // The stdio server owns a lazy memory capability. A bad or unavailable

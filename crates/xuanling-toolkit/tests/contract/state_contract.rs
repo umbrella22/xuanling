@@ -17,7 +17,11 @@ fn fresh_state(artifacts: &Path) -> ToolkitState {
 }
 
 fn ctx(state: &ToolkitState) -> InvocationContext {
-    InvocationContext::new(PathContext::new(PathBuf::from(".")), state.clone())
+    InvocationContext::new(
+        PathContext::new(PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
+        state.clone(),
+    )
 }
 
 fn reversible_edit(ctx: &InvocationContext, path: &Path) -> String {

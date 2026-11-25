@@ -11,6 +11,7 @@ use xuanling_toolkit::{PathContext, ToolErrorCode};
 fn context() -> xuanling_toolkit::InvocationContext {
     xuanling_toolkit::InvocationContext::new(
         PathContext::new(PathBuf::from(".")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
 }

@@ -105,7 +105,9 @@ metadata 与原生二进制的 SHA-256。
 
 ### 文件系统安全
 
-未提供任何能力 flag 时，XuanLing 的文件系统访问不受限制。生产 Host 应至少声明一个 root：
+自 0.12.0 起，未提供任何能力 flag 时，服务器以启动时的工作目录作为唯一 workspace root；
+完全不受限的文件系统访问必须显式传入 `--unrestricted`（与 `--workspace-root`、`--read-root`
+互斥）。生产 Host 应显式声明 root：
 
 - `--workspace-root <PATH>` 可重复，允许读取、写入、删除，并允许在该 root 内设置子进程
   工作目录。

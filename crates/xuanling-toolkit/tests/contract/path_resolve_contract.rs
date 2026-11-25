@@ -12,6 +12,7 @@ use xuanling_toolkit::{InvocationContext, PathContext};
 fn ctx() -> InvocationContext {
     InvocationContext::new(
         PathContext::new(PathBuf::from("/srv/app")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     )
 }
@@ -127,6 +128,7 @@ fn windows_drive_and_unc_fixtures_round_trip_on_windows() {
     // and UNC forms pass through unchanged.
     let ctx = InvocationContext::new(
         PathContext::new(PathBuf::from("C:\\")),
+        xuanling_toolkit::FilesystemScope::Unrestricted,
         crate::support::state(),
     );
 

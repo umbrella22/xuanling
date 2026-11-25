@@ -111,6 +111,7 @@ impl Peer {
         for (k, v) in envs {
             cmd.env(k, v);
         }
+        cmd.arg("--unrestricted");
         let db_dir = tempfile::tempdir().expect("temp db dir");
         cmd.arg("--memory-db")
             .arg(db_dir.path().join("hardening.db"));
@@ -123,6 +124,12 @@ impl Peer {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .args(args);
+        if !args
+            .iter()
+            .any(|a| *a == "--workspace-root" || *a == "--read-root" || *a == "--unrestricted")
+        {
+            cmd.arg("--unrestricted");
+        }
         let db_dir = tempfile::tempdir().expect("temp db dir");
         cmd.arg("--memory-db")
             .arg(db_dir.path().join("hardening.db"));
@@ -141,6 +148,7 @@ impl Peer {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .arg("--unrestricted")
             .arg("--memory-db")
             .arg(&bad_db);
         Self::spawn(cmd, None)
@@ -450,6 +458,7 @@ fn cli_help_and_version_exit_without_starting_stdio_transport() {
         "--sqlite-busy-timeout-ms",
         "--workspace-root",
         "--read-root",
+        "--unrestricted",
     ] {
         assert!(help_stdout.contains(flag), "help must include {flag}");
     }
@@ -4824,7 +4833,7 @@ fn server_info_publishes_contract_version_and_identity() {
     assert_eq!(
         resp["result"]["_meta"]["xuanling.filesystem_scope"],
         json!("unrestricted"),
-        "default filesystem scope must be explicit: {resp}"
+        "--unrestricted must be reported in _meta: {resp}"
     );
     // The catalog length advertised in _meta matches the live tools/list count.
     let advertised = resp["result"]["_meta"]["xuanling.tool_count"].as_u64();
@@ -5220,4 +5229,64 @@ impl WaitTimeoutExt for Child {
             }
         }
     }
+}
+
+/// 0.12.0: with no capability flag the server is contained in its startup
+/// working directory; `--unrestricted` is the explicit opt-out.
+#[test]
+fn default_scope_is_the_startup_cwd() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let outside = tempfile::tempdir().expect("outside");
+    let inside_path = cwd.path().join("inside.txt");
+    let outside_path = outside.path().join("outside.txt");
+    std::fs::write(&inside_path, "inside\n").unwrap();
+    std::fs::write(&outside_path, "outside\n").unwrap();
+
+    let db_dir = tempfile::tempdir().expect("temp db dir");
+    let mut cmd = Command::new(binary());
+    cmd.current_dir(cwd.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .arg("--memory-db")
+        .arg(db_dir.path().join("default-scope.db"));
+    let mut peer = Peer::spawn(cmd, Some(db_dir));
+    let resp = peer.initialize();
+    assert_eq!(
+        resp["result"]["_meta"]["xuanling.filesystem_scope"],
+        json!("workspace"),
+        "no flag must mean contained: {resp}"
+    );
+    assert_eq!(
+        resp["result"]["_meta"]["xuanling.workspace_root_count"],
+        json!(1)
+    );
+
+    let ok = peer.call("fs_read_text", json!({"path": "inside.txt"}));
+    assert_eq!(ok["result"]["isError"], json!(false), "{ok}");
+    let denied = peer.call(
+        "fs_read_text",
+        json!({"path": outside_path.to_string_lossy()}),
+    );
+    assert_eq!(denied["result"]["isError"], json!(true), "{denied}");
+}
+
+#[test]
+fn unrestricted_conflicts_with_capability_roots() {
+    let dir = tempfile::tempdir().expect("dir");
+    let out = Command::new(binary())
+        .arg("--unrestricted")
+        .arg("--workspace-root")
+        .arg(dir.path())
+        .arg("--memory-db")
+        .arg(dir.path().join("conflict.db"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("run");
+    assert!(
+        !out.status.success(),
+        "conflicting flags must fail: {out:?}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--unrestricted"), "{stderr}");
 }
