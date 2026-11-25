@@ -28,6 +28,8 @@ mod path_contract;
 mod path_resolve_contract;
 #[path = "contract/process_contract.rs"]
 mod process_contract;
+#[path = "contract/process_drain_deadline_contract.rs"]
+mod process_drain_deadline_contract;
 #[path = "contract/process_run_contract.rs"]
 mod process_run_contract;
 #[path = "contract/process_timeout_env_contract.rs"]

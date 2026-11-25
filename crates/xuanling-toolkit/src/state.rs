@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use crate::error::{ToolError, ToolErrorCode};
 use crate::fs::change::ChangeSetStore;
 use crate::fs::stat_list::ListSnapshotStore;
 use crate::process::artifact::ArtifactStoreConfig;
@@ -32,6 +33,10 @@ use crate::process::session::SessionStore;
 
 /// Default lifetime of an `fs_list` snapshot cursor.
 pub const DEFAULT_LIST_SNAPSHOT_TTL: Duration = Duration::from_secs(300);
+
+/// Default bound on a process call's output drains after its process tree
+/// was terminated (see [`ToolkitConfig::process_cleanup_timeout`]).
+pub const DEFAULT_PROCESS_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Construction-time configuration for a [`ToolkitState`].
 #[derive(Clone, Debug)]
@@ -41,16 +46,44 @@ pub struct ToolkitConfig {
     pub artifacts: ArtifactStoreConfig,
     /// Lifetime of `fs_list` snapshot cursors.
     pub list_snapshot_ttl: Duration,
+    /// How long `process_run`, `process_pipeline` and `session_exec` keep
+    /// draining output after the call's process tree was terminated (on
+    /// timeout, cancellation, or once the direct child exited). A descendant
+    /// that escaped the containment unit can hold an inherited pipe open
+    /// forever; at this deadline the toolkit stops reading, returns the output
+    /// captured so far and attaches a `drain_deadline_exceeded` cleanup report.
+    /// Must be non-zero.
+    pub process_cleanup_timeout: Duration,
 }
 
 impl ToolkitConfig {
     /// Configuration with the given artifact root and default retention,
-    /// quarantine, quota (unlimited) and list snapshot TTL.
+    /// quarantine, quota (unlimited), list snapshot TTL and process cleanup
+    /// timeout.
     pub fn new(artifact_root: impl Into<PathBuf>) -> Self {
         Self {
             artifacts: ArtifactStoreConfig::new(artifact_root),
             list_snapshot_ttl: DEFAULT_LIST_SNAPSHOT_TTL,
+            process_cleanup_timeout: DEFAULT_PROCESS_CLEANUP_TIMEOUT,
         }
+    }
+
+    /// Reject configurations the toolkit cannot honor. A zero
+    /// `process_cleanup_timeout` would discard all output of every process
+    /// call, so it is invalid rather than "no deadline".
+    pub fn validate(&self) -> Result<(), ToolError> {
+        if self.process_cleanup_timeout.is_zero() {
+            return Err(ToolError::new(
+                ToolErrorCode::InvalidInput,
+                "toolkit.config",
+                "process_cleanup_timeout must be greater than zero",
+            )
+            .with_details(serde_json::json!({
+                "field": "process_cleanup_timeout",
+                "reason": "zero_duration",
+            })));
+        }
+        Ok(())
     }
 }
 
@@ -66,24 +99,47 @@ struct Inner {
     sessions: SessionStore,
     list_snapshots: ListSnapshotStore,
     artifacts: ArtifactStoreConfig,
+    process_cleanup_timeout: Duration,
 }
 
 impl ToolkitState {
+    /// Create a state from a valid configuration.
+    ///
+    /// # Panics
+    ///
+    /// Panics when [`ToolkitConfig::validate`] rejects `config`. Use
+    /// [`ToolkitState::try_new`] for configuration that comes from outside
+    /// the program.
     pub fn new(config: ToolkitConfig) -> Self {
-        Self {
+        match Self::try_new(config) {
+            Ok(state) => state,
+            Err(error) => panic!("invalid ToolkitConfig: {}", error.message),
+        }
+    }
+
+    /// Create a state, rejecting an invalid configuration.
+    pub fn try_new(config: ToolkitConfig) -> Result<Self, ToolError> {
+        config.validate()?;
+        Ok(Self {
             inner: Arc::new(Inner {
                 mutation: Mutex::new(()),
                 changesets: ChangeSetStore::default(),
                 sessions: SessionStore::default(),
                 list_snapshots: ListSnapshotStore::new(config.list_snapshot_ttl),
                 artifacts: config.artifacts,
+                process_cleanup_timeout: config.process_cleanup_timeout,
             }),
-        }
+        })
     }
 
     /// The artifact store configuration this state was created with.
     pub fn artifact_config(&self) -> &ArtifactStoreConfig {
         &self.inner.artifacts
+    }
+
+    /// The process cleanup deadline this state was created with.
+    pub fn process_cleanup_timeout(&self) -> Duration {
+        self.inner.process_cleanup_timeout
     }
 
     /// `true` when both handles refer to the same underlying state.

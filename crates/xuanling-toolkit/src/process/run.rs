@@ -17,6 +17,9 @@ use crate::error::{ToolError, ToolErrorCode};
 use crate::invocation::InvocationContext;
 use crate::process::ProcessStreamMode;
 use crate::process::artifact::{ArtifactRef, ArtifactStoreConfig, ArtifactWriter};
+use crate::process::cleanup::{
+    DrainStop, DrainStopper, ProcessCleanupReport, SettledIo, attach_cleanup, drain_stop, settle_io,
+};
 use crate::process::tree::{self, AbortOnDrop, ProcessTree, ProcessTreeGuard};
 
 /// `process_run` request (plan §7.3). NO shell-string field, NO server timeout.
@@ -219,6 +222,11 @@ pub struct ProcessRunResult {
     pub stderr_preview_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_preview_lossy: Option<bool>,
+    /// Present only when output drains were cut off at the process cleanup
+    /// deadline (a descendant outside the containment unit kept a pipe open).
+    /// The captured output is then a prefix of what the process wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<ProcessCleanupReport>,
 }
 
 /// Non-secret environment variables seeded into a child when `inherit_env` is
@@ -445,6 +453,8 @@ pub async fn process_run(
     let stdout_child = child.stdout.take();
     let stderr_child = child.stderr.take();
     let invocation_owner = uuid::Uuid::now_v7().to_string();
+    let cleanup_timeout = ctx.state().process_cleanup_timeout();
+    let (drain_stopper, drain_stop) = drain_stop();
 
     let stdout_task = AbortOnDrop::spawn(drain_stream(
         stdout_child,
@@ -453,6 +463,7 @@ pub async fn process_run(
         req.preview_max_bytes,
         invocation_owner.clone(),
         ctx.state().artifact_config().clone(),
+        drain_stop.clone(),
     ));
     let stderr_task = AbortOnDrop::spawn(drain_stream(
         stderr_child,
@@ -461,6 +472,7 @@ pub async fn process_run(
         req.preview_max_bytes,
         invocation_owner,
         ctx.state().artifact_config().clone(),
+        drain_stop,
     ));
 
     // Run the stdin write as its OWN task so a child that never reads its
@@ -508,13 +520,23 @@ pub async fn process_run(
                 abort_process_tasks(stdin_task, stdout_task, stderr_task).await;
                 return Err(io_to_tool(error, "process.run.cleanup"));
             }
-            if let Some(t) = stdin_task {
-                let _ = t.join().await;
-            }
-            let _ = stdout_task.join().await;
-            let _ = stderr_task.join().await;
+            // The tree is terminated; an escaped descendant may still hold a
+            // pipe, so the drains are bounded by the cleanup deadline.
+            let settled = settle_io(
+                cleanup_timeout,
+                &drain_stopper,
+                stdin_task.into_iter().collect(),
+                vec![
+                    ("stdout".to_string(), stdout_task),
+                    ("stderr".to_string(), stderr_task),
+                ],
+            )
+            .await;
             process_tree_guard.disarm();
-            return Err(stop.into_error(req.timeout_ms));
+            return Err(attach_cleanup(
+                stop.into_error(req.timeout_ms),
+                settled.report,
+            ));
         }
         Ok(s) => match s {
             Ok(status) => status,
@@ -541,20 +563,36 @@ pub async fn process_run(
         return Err(io_to_tool(error, "process.run.cleanup"));
     }
 
-    // Settle the stdin write task on the normal path too. A join/inner error
-    // here only means the child closed stdin early — not a run failure.
-    if let Some(t) = stdin_task {
-        let _ = t.join().await;
-    }
-
-    // Collect reader outputs. drain_stream returns Result so file-capture write
-    // failures surface instead of silently reporting success with a missing
-    // stdout_path/stderr_path (review P1). The double `?` unwraps the JoinError
-    // then the inner drain error.
-    let (stdout_out, stderr_out) = tokio::join!(stdout_task.join(), stderr_task.join());
-    let stdout_out = stdout_out.map_err(|e| join_error(e, "stdout"))??;
-    let stderr_out = stderr_out.map_err(|e| join_error(e, "stderr"))??;
+    // Settle the stdin write task on the normal path too (a join/inner error
+    // only means the child closed stdin early — not a run failure), then
+    // collect reader outputs, all under the cleanup deadline: the remainder
+    // was terminated, but a descendant that left the containment unit can
+    // still hold an inherited pipe open.
+    let settled = settle_io(
+        cleanup_timeout,
+        &drain_stopper,
+        stdin_task.into_iter().collect(),
+        vec![
+            ("stdout".to_string(), stdout_task),
+            ("stderr".to_string(), stderr_task),
+        ],
+    )
+    .await;
     process_tree_guard.disarm();
+    // drain_stream returns Result so file-capture write failures surface
+    // instead of silently reporting success with a missing
+    // stdout_path/stderr_path (review P1). The double `?` unwraps the
+    // JoinError then the inner drain error.
+    let cleanup = settled.report;
+    let mut drains = settled.drains.into_iter();
+    let stdout_out = drains
+        .next()
+        .expect("stdout drain")
+        .map_err(|e| join_error(e, "stdout"))??;
+    let stderr_out = drains
+        .next()
+        .expect("stderr drain")
+        .map_err(|e| join_error(e, "stderr"))??;
 
     let duration_ms = (!req.deterministic).then(|| start.elapsed().as_millis() as u64);
 
@@ -605,6 +643,7 @@ pub async fn process_run(
         stderr_artifact: stderr_bounded.artifact,
         stderr_preview_bytes: stderr_bounded.preview_bytes,
         stderr_preview_lossy: stderr_bounded.preview_lossy,
+        cleanup,
     })
 }
 
@@ -658,6 +697,10 @@ pub(super) struct BoundedCapture {
 /// bounded preview is surfaced and the COMPLETE raw bytes are written to an
 /// immutable artifact (ADR 0027 §7.1). Over-budget output stops writing the
 /// preview but NEVER stops the drain — the artifact always receives every byte.
+///
+/// `stop` bounds the drain after the process tree was terminated (P1): once
+/// it fires the drain stops reading, returns what it captured so far and drops
+/// its read end, even if an escaped descendant still holds the write end.
 pub(super) async fn drain_stream(
     stream: Option<impl tokio::io::AsyncRead + Unpin + Send + 'static>,
     mode: ProcessStreamMode,
@@ -665,44 +708,28 @@ pub(super) async fn drain_stream(
     budget: Option<u64>,
     owner: String,
     artifacts: ArtifactStoreConfig,
+    mut stop: DrainStop,
 ) -> Result<StreamCapture, ToolError> {
     match mode {
         ProcessStreamMode::Inline => {
             if let Some(n) = budget {
-                drain_stream_bounded(stream, n, label, &owner, &artifacts)
+                drain_stream_bounded(stream, n, label, &owner, &artifacts, &mut stop)
                     .await
                     .map(|capture| StreamCapture::Bounded(Box::new(capture)))
             } else {
-                use tokio::io::AsyncReadExt;
-                if let Some(mut s) = stream {
-                    let mut buf = Vec::new();
-                    s.read_to_end(&mut buf)
-                        .await
-                        .map_err(|e| io_to_tool(e, label))?;
-                    Ok(StreamCapture::Inline(
-                        String::from_utf8_lossy(&buf).into_owned(),
-                    ))
-                } else {
-                    Ok(StreamCapture::Inline(String::new()))
-                }
+                let buf = read_until_eof_or_stop(stream, label, &mut stop).await?;
+                Ok(StreamCapture::Inline(
+                    String::from_utf8_lossy(&buf).into_owned(),
+                ))
             }
         }
         ProcessStreamMode::File { path } => {
-            use tokio::io::AsyncReadExt;
-            if let Some(mut s) = stream {
-                let mut buf = Vec::new();
-                s.read_to_end(&mut buf)
-                    .await
-                    .map_err(|e| io_to_tool(e, label))?;
-                std::fs::write(&path, &buf).map_err(|e| map_io_for_capture(e, label, &path))?;
-                Ok(StreamCapture::File(path))
-            } else {
-                // No stream (Null/inherit produced none); still touch the file
-                // so the caller's requested path exists. Propagate the error if
-                // the path is not writable.
-                std::fs::write(&path, []).map_err(|e| map_io_for_capture(e, label, &path))?;
-                Ok(StreamCapture::File(path))
-            }
+            // No stream (Null/inherit produced none) still touches the file so
+            // the caller's requested path exists. Propagate the error if the
+            // path is not writable.
+            let buf = read_until_eof_or_stop(stream, label, &mut stop).await?;
+            std::fs::write(&path, &buf).map_err(|e| map_io_for_capture(e, label, &path))?;
+            Ok(StreamCapture::File(path))
         }
         ProcessStreamMode::Inherit | ProcessStreamMode::Null => {
             // A caller-created null/inherit stream is normally `None`. Pipeline
@@ -710,13 +737,52 @@ pub(super) async fn drain_stream(
             // to EOF instead of closing the read end and delivering SIGPIPE to
             // a producer with voluminous stderr.
             if let Some(mut s) = stream {
-                tokio::io::copy(&mut s, &mut tokio::io::sink())
-                    .await
-                    .map_err(|e| io_to_tool(e, label))?;
+                let mut buf = [0u8; 16384];
+                while let Some(n) = read_or_stop(&mut s, &mut buf, &mut stop, label).await? {
+                    if n == 0 {
+                        break;
+                    }
+                }
             }
             Ok(StreamCapture::None)
         }
     }
+}
+
+/// One read that yields to the drain stop signal. `None` means stopped,
+/// `Some(0)` means EOF. The stop branch is polled first so a producer that
+/// writes continuously cannot outrun the deadline.
+async fn read_or_stop<R: tokio::io::AsyncRead + Unpin>(
+    stream: &mut R,
+    buf: &mut [u8],
+    stop: &mut DrainStop,
+    label: &str,
+) -> Result<Option<usize>, ToolError> {
+    use tokio::io::AsyncReadExt;
+    tokio::select! {
+        biased;
+        () = stop.stopped() => Ok(None),
+        read = stream.read(buf) => read.map(Some).map_err(|e| io_to_tool(e, label)),
+    }
+}
+
+/// Read a whole stream into memory, stopping early on the drain stop signal.
+async fn read_until_eof_or_stop(
+    stream: Option<impl tokio::io::AsyncRead + Unpin>,
+    label: &str,
+    stop: &mut DrainStop,
+) -> Result<Vec<u8>, ToolError> {
+    let mut out = Vec::new();
+    if let Some(mut s) = stream {
+        let mut buf = [0u8; 16384];
+        while let Some(n) = read_or_stop(&mut s, &mut buf, stop, label).await? {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+    }
+    Ok(out)
 }
 
 /// Tee a stream into a bounded preview (surfaced in the result) AND a complete
@@ -729,8 +795,8 @@ async fn drain_stream_bounded(
     label: &str,
     owner: &str,
     artifacts: &ArtifactStoreConfig,
+    stop: &mut DrainStop,
 ) -> Result<BoundedCapture, ToolError> {
-    use tokio::io::AsyncReadExt;
     let kind = format!("process_{label}");
     // ADR 0027 amendment 1: the artifact is created ON DEMAND. Bytes are
     // buffered up to the preview budget first; only when the stream overflows
@@ -743,8 +809,9 @@ async fn drain_stream_bounded(
     let mut writer: Option<ArtifactWriter> = None;
     if let Some(mut s) = stream {
         let mut buf = [0u8; 16384];
-        loop {
-            let n = s.read(&mut buf).await.map_err(|e| io_to_tool(e, label))?;
+        // A drain stopped at the cleanup deadline keeps the bytes it already
+        // has: the preview and (if spilled) the artifact hold that prefix.
+        while let Some(n) = read_or_stop(&mut s, &mut buf, stop, label).await? {
             if n == 0 {
                 break;
             }
@@ -1101,6 +1168,11 @@ pub struct ProcessPipelineResult {
     pub stdout_preview_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdout_preview_lossy: Option<bool>,
+    /// Present only when output drains were cut off at the process cleanup
+    /// deadline. Stage stderr streams are named `stages[i].stderr`; the last
+    /// stage's streams are `stdout` and `stderr`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<ProcessCleanupReport>,
 }
 
 /// Run an explicit argv pipeline (plan §9.1). Each stage's stdout is piped to
@@ -1247,6 +1319,8 @@ pub async fn process_pipeline(
     };
 
     let invocation_owner = uuid::Uuid::now_v7().to_string();
+    let cleanup_timeout = ctx.state().process_cleanup_timeout();
+    let (drain_stopper, drain_stop) = drain_stop();
     // Capture the last stage's stdout via the shared drain helper.
     let last_stdout_task = AbortOnDrop::spawn(drain_stream(
         children[n - 1].stdout.take(),
@@ -1255,6 +1329,7 @@ pub async fn process_pipeline(
         req.preview_max_bytes,
         invocation_owner.clone(),
         ctx.state().artifact_config().clone(),
+        drain_stop.clone(),
     ));
     // Drain and retain every stage's stderr independently. Closing an
     // intermediate reader changes producer behavior (SIGPIPE / broken pipe),
@@ -1272,8 +1347,10 @@ pub async fn process_pipeline(
             req.preview_max_bytes,
             invocation_owner.clone(),
             ctx.state().artifact_config().clone(),
+            drain_stop.clone(),
         )));
     }
+    drop(drain_stop);
 
     // Wait for every child, polling cancellation between awaits (the borrow of
     // `children[i]` is per-iteration; the cancel branch kills the whole vec in a
@@ -1289,14 +1366,25 @@ pub async fn process_pipeline(
                         .await;
                     return Err(io_to_tool(error, "process.pipeline.cleanup"));
                 }
-                settle_pipeline_tasks(stdin_task, copy_tasks, last_stdout_task, stderr_tasks).await;
+                let settled = settle_pipeline_io(
+                    cleanup_timeout,
+                    &drain_stopper,
+                    stdin_task,
+                    copy_tasks,
+                    last_stdout_task,
+                    stderr_tasks,
+                )
+                .await;
                 for guard in &mut process_tree_guards {
                     guard.disarm();
                 }
-                return Err(ToolError::new(
-                    ToolErrorCode::Cancelled,
-                    "process.pipeline",
-                    "operation cancelled",
+                return Err(attach_cleanup(
+                    ToolError::new(
+                        ToolErrorCode::Cancelled,
+                        "process.pipeline",
+                        "operation cancelled",
+                    ),
+                    settled.report,
                 ));
             }
             if let Ok(r) =
@@ -1333,21 +1421,24 @@ pub async fn process_pipeline(
         }
     }
 
-    // Settle the stdin writer and pipe-copy tasks.
-    if let Some(t) = stdin_task {
-        let _ = t.join().await;
-    }
-    for t in copy_tasks {
-        let _ = t.join().await;
-    }
-    // Await every capture task before propagating any one task's error. An
-    // early `?` here would detach the remaining drains and let artifact writes
-    // outlive the tool call.
-    let stdout_result = last_stdout_task.join().await;
-    let mut stderr_results = Vec::with_capacity(n);
-    for (i, task) in stderr_tasks.into_iter().enumerate() {
-        stderr_results.push((i, task.join().await));
-    }
+    // Settle the stdin writer and pipe-copy tasks, then await every capture
+    // task before propagating any one task's error (an early `?` would detach
+    // the remaining drains and let artifact writes outlive the tool call).
+    // Every stage tree was terminated, so all of it runs under the cleanup
+    // deadline in case an escaped descendant holds a pipe.
+    let settled = settle_pipeline_io(
+        cleanup_timeout,
+        &drain_stopper,
+        stdin_task,
+        copy_tasks,
+        last_stdout_task,
+        stderr_tasks,
+    )
+    .await;
+    let cleanup = settled.report;
+    let mut drains = settled.drains.into_iter();
+    let stdout_result = drains.next().expect("pipeline stdout drain");
+    let stderr_results: Vec<_> = drains.enumerate().collect();
     for guard in &mut process_tree_guards {
         guard.disarm();
     }
@@ -1401,7 +1492,34 @@ pub async fn process_pipeline(
         stdout_artifact: stdout_bounded.artifact,
         stdout_preview_bytes: stdout_bounded.preview_bytes,
         stdout_preview_lossy: stdout_bounded.preview_lossy,
+        cleanup,
     })
+}
+
+/// Settle a pipeline's I/O tasks under the cleanup deadline. Drain results
+/// come back as `[last stdout, stage 0 stderr, .., stage n-1 stderr]`.
+async fn settle_pipeline_io(
+    timeout: Duration,
+    stopper: &DrainStopper,
+    stdin_task: Option<AbortOnDrop<()>>,
+    copy_tasks: Vec<AbortOnDrop<()>>,
+    last_stdout_task: AbortOnDrop<Result<StreamCapture, ToolError>>,
+    stderr_tasks: Vec<AbortOnDrop<Result<StreamCapture, ToolError>>>,
+) -> SettledIo<Result<StreamCapture, ToolError>> {
+    let mut aux: Vec<AbortOnDrop<()>> = stdin_task.into_iter().collect();
+    aux.extend(copy_tasks);
+    let n = stderr_tasks.len();
+    let mut drains = Vec::with_capacity(n + 1);
+    drains.push(("stdout".to_string(), last_stdout_task));
+    for (i, task) in stderr_tasks.into_iter().enumerate() {
+        let label = if i + 1 == n {
+            "stderr".to_string()
+        } else {
+            format!("stages[{i}].stderr")
+        };
+        drains.push((label, task));
+    }
+    settle_io(timeout, stopper, aux, drains).await
 }
 
 fn capture_parts(

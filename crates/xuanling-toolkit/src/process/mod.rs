@@ -8,6 +8,7 @@
 //! produce deterministic program+args (no shell string).
 
 pub mod artifact;
+mod cleanup;
 pub mod project;
 pub mod run;
 pub mod session;
@@ -26,6 +27,7 @@ pub use artifact::{
     ArtifactRef, ArtifactStoreConfig, ArtifactWriter, cleanup as artifact_cleanup,
     read as artifact_read,
 };
+pub use cleanup::{ProcessCleanupReport, ProcessCleanupStatus, ProcessSideEffect};
 pub use project::{
     ProjectAction, ProjectCommandRequest, ProjectCommandResult, ProjectDetectRequest,
     ProjectDetectResult, ProjectEcosystem, ProjectRunRequest, ProjectRunResult, project_command,

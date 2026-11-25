@@ -6332,10 +6332,72 @@
             "success"
           ],
           "type": "object"
+        },
+        "ProcessCleanupReport": {
+          "description": "Attached to a process result (`cleanup`) or error (`details.cleanup`) when\ncleanup did not complete normally.",
+          "properties": {
+            "cleanup_timeout_ms": {
+              "description": "The configured cleanup deadline that expired.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "incomplete_streams": {
+              "description": "Streams that were still open at the deadline: `stdout`, `stderr`, or\n`stages[i].stderr` for a pipeline stage.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "side_effect": {
+              "$ref": "#/$defs/ProcessSideEffect"
+            },
+            "status": {
+              "$ref": "#/$defs/ProcessCleanupStatus"
+            }
+          },
+          "required": [
+            "status",
+            "cleanup_timeout_ms",
+            "side_effect",
+            "incomplete_streams"
+          ],
+          "type": "object"
+        },
+        "ProcessCleanupStatus": {
+          "description": "What happened during cleanup. Only abnormal cleanups are reported.",
+          "oneOf": [
+            {
+              "const": "drain_deadline_exceeded",
+              "description": "At least one output stream did not reach EOF before the cleanup\ndeadline; its drain was stopped and the captured prefix returned.",
+              "type": "string"
+            }
+          ]
+        },
+        "ProcessSideEffect": {
+          "description": "Whether the call may have side effects the caller cannot observe.",
+          "oneOf": [
+            {
+              "const": "unknown",
+              "description": "A process outside the containment unit may still be running.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "cleanup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessCleanupReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only when output drains were cut off at the process cleanup\ndeadline. Stage stderr streams are named `stages[i].stderr`; the last\nstage's streams are `stdout` and `stderr`."
+        },
         "duration_ms": {
           "description": "Wall-clock duration of the pipeline. Omitted when `deterministic=true`\n(ADR 0027 修订 2).",
           "format": "uint64",
@@ -6683,10 +6745,72 @@
             "cleanup_state"
           ],
           "type": "object"
+        },
+        "ProcessCleanupReport": {
+          "description": "Attached to a process result (`cleanup`) or error (`details.cleanup`) when\ncleanup did not complete normally.",
+          "properties": {
+            "cleanup_timeout_ms": {
+              "description": "The configured cleanup deadline that expired.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "incomplete_streams": {
+              "description": "Streams that were still open at the deadline: `stdout`, `stderr`, or\n`stages[i].stderr` for a pipeline stage.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "side_effect": {
+              "$ref": "#/$defs/ProcessSideEffect"
+            },
+            "status": {
+              "$ref": "#/$defs/ProcessCleanupStatus"
+            }
+          },
+          "required": [
+            "status",
+            "cleanup_timeout_ms",
+            "side_effect",
+            "incomplete_streams"
+          ],
+          "type": "object"
+        },
+        "ProcessCleanupStatus": {
+          "description": "What happened during cleanup. Only abnormal cleanups are reported.",
+          "oneOf": [
+            {
+              "const": "drain_deadline_exceeded",
+              "description": "At least one output stream did not reach EOF before the cleanup\ndeadline; its drain was stopped and the captured prefix returned.",
+              "type": "string"
+            }
+          ]
+        },
+        "ProcessSideEffect": {
+          "description": "Whether the call may have side effects the caller cannot observe.",
+          "oneOf": [
+            {
+              "const": "unknown",
+              "description": "A process outside the containment unit may still be running.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "cleanup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessCleanupReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only when output drains were cut off at the process cleanup\ndeadline (a descendant outside the containment unit kept a pipe open).\nThe captured output is then a prefix of what the process wrote."
+        },
         "duration_ms": {
           "description": "Wall-clock duration of the invocation. Omitted when `deterministic=true`\n(ADR 0027 修订 2) because it varies on every call and breaks exact\nprompt-cache prefixes.",
           "format": "uint64",
@@ -7342,6 +7466,57 @@
           ],
           "type": "object"
         },
+        "ProcessCleanupReport": {
+          "description": "Attached to a process result (`cleanup`) or error (`details.cleanup`) when\ncleanup did not complete normally.",
+          "properties": {
+            "cleanup_timeout_ms": {
+              "description": "The configured cleanup deadline that expired.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "incomplete_streams": {
+              "description": "Streams that were still open at the deadline: `stdout`, `stderr`, or\n`stages[i].stderr` for a pipeline stage.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "side_effect": {
+              "$ref": "#/$defs/ProcessSideEffect"
+            },
+            "status": {
+              "$ref": "#/$defs/ProcessCleanupStatus"
+            }
+          },
+          "required": [
+            "status",
+            "cleanup_timeout_ms",
+            "side_effect",
+            "incomplete_streams"
+          ],
+          "type": "object"
+        },
+        "ProcessCleanupStatus": {
+          "description": "What happened during cleanup. Only abnormal cleanups are reported.",
+          "oneOf": [
+            {
+              "const": "drain_deadline_exceeded",
+              "description": "At least one output stream did not reach EOF before the cleanup\ndeadline; its drain was stopped and the captured prefix returned.",
+              "type": "string"
+            }
+          ]
+        },
+        "ProcessSideEffect": {
+          "description": "Whether the call may have side effects the caller cannot observe.",
+          "oneOf": [
+            {
+              "const": "unknown",
+              "description": "A process outside the containment unit may still be running.",
+              "type": "string"
+            }
+          ]
+        },
         "ProjectAction": {
           "enum": [
             "check",
@@ -7377,6 +7552,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "cleanup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessCleanupReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only when output drains were cut off at the process cleanup\ndeadline (a descendant outside the containment unit kept a pipe open).\nThe captured output is then a prefix of what the process wrote."
         },
         "cwd": {
           "type": "string"
@@ -7814,10 +8000,72 @@
             "cleanup_state"
           ],
           "type": "object"
+        },
+        "ProcessCleanupReport": {
+          "description": "Attached to a process result (`cleanup`) or error (`details.cleanup`) when\ncleanup did not complete normally.",
+          "properties": {
+            "cleanup_timeout_ms": {
+              "description": "The configured cleanup deadline that expired.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "incomplete_streams": {
+              "description": "Streams that were still open at the deadline: `stdout`, `stderr`, or\n`stages[i].stderr` for a pipeline stage.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "side_effect": {
+              "$ref": "#/$defs/ProcessSideEffect"
+            },
+            "status": {
+              "$ref": "#/$defs/ProcessCleanupStatus"
+            }
+          },
+          "required": [
+            "status",
+            "cleanup_timeout_ms",
+            "side_effect",
+            "incomplete_streams"
+          ],
+          "type": "object"
+        },
+        "ProcessCleanupStatus": {
+          "description": "What happened during cleanup. Only abnormal cleanups are reported.",
+          "oneOf": [
+            {
+              "const": "drain_deadline_exceeded",
+              "description": "At least one output stream did not reach EOF before the cleanup\ndeadline; its drain was stopped and the captured prefix returned.",
+              "type": "string"
+            }
+          ]
+        },
+        "ProcessSideEffect": {
+          "description": "Whether the call may have side effects the caller cannot observe.",
+          "oneOf": [
+            {
+              "const": "unknown",
+              "description": "A process outside the containment unit may still be running.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "cleanup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessCleanupReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only when output drains were cut off at the process cleanup\ndeadline (a descendant outside the containment unit kept a pipe open).\nThe captured output is then a prefix of what the process wrote."
+        },
         "duration_ms": {
           "description": "Wall-clock duration of the invocation. Omitted when `deterministic=true`\n(ADR 0027 修订 2) because it varies on every call and breaks exact\nprompt-cache prefixes.",
           "format": "uint64",

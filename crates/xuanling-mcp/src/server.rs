@@ -485,6 +485,7 @@ fn default_toolkit_state() -> ToolkitState {
 /// - `XUANLING_ARTIFACT_TTL_SECONDS`, `XUANLING_ARTIFACT_QUARANTINE_SECONDS`
 /// - `XUANLING_ARTIFACT_MAX_TOTAL_BYTES` (`0` or unset = unlimited)
 /// - `XUANLING_LIST_SNAPSHOT_TTL_MS`
+/// - `XUANLING_PROCESS_CLEANUP_TIMEOUT_MS` (default 5000; `0` is rejected)
 ///
 /// A present but malformed value is a startup error rather than a silent
 /// fallback to the default.
@@ -515,6 +516,15 @@ pub fn toolkit_config_from_env() -> Result<ToolkitConfig, String> {
     if let Some(ms) = var("XUANLING_LIST_SNAPSHOT_TTL_MS")? {
         config.list_snapshot_ttl = std::time::Duration::from_millis(ms);
     }
+    if let Some(ms) = var("XUANLING_PROCESS_CLEANUP_TIMEOUT_MS")? {
+        if ms == 0 {
+            return Err(
+                "XUANLING_PROCESS_CLEANUP_TIMEOUT_MS must be greater than zero".to_string(),
+            );
+        }
+        config.process_cleanup_timeout = std::time::Duration::from_millis(ms);
+    }
+    config.validate().map_err(|error| error.message)?;
     Ok(config)
 }
 

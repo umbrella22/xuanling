@@ -31,9 +31,31 @@ ZCode projection from the same source commit.
 - `JsonSchema` derives on request/result types moved behind the new optional
   `schemars` feature (off by default). `xuanling-mcp` enables it; `tools/list`
   output is byte-identical.
+- `process_run`, `process_pipeline` and `session_exec` bound their output
+  drains with a cleanup deadline once the process tree was terminated (on
+  timeout, cancellation, or after the direct child exited). Commands whose
+  descendant left the containment unit (`setsid`, daemonizing) while holding
+  an inherited stdout/stderr pipe used to hang forever, and a later
+  cancellation could not unblock them. They now return after
+  `ToolkitConfig::process_cleanup_timeout` (default 5 s) with their normal
+  outcome (result, `deadline_exceeded` or `cancelled`), the output captured so
+  far, and a cleanup report: `cleanup` on results, `details.cleanup` on errors,
+  with `status = "drain_deadline_exceeded"`, `cleanup_timeout_ms`,
+  `side_effect = "unknown"` and `incomplete_streams`. The escaped descendant is
+  not killed, but the toolkit closes its read ends. Output a descendant writes
+  after the deadline is lost.
+- `ToolkitState::new` panics on an invalid `ToolkitConfig` (currently a zero
+  `process_cleanup_timeout`); use `ToolkitState::try_new` or
+  `ToolkitConfig::validate` for external configuration.
 
 ### Added
 
+- `ToolkitConfig::process_cleanup_timeout`, `ToolkitConfig::validate`,
+  `ToolkitState::try_new` and `ToolkitState::process_cleanup_timeout`. The
+  `xuanling-mcp` binary maps `XUANLING_PROCESS_CLEANUP_TIMEOUT_MS` onto it and
+  fails to start on `0` or a malformed value. The `process_run`,
+  `process_pipeline` and `session_exec` output schemas gain the optional
+  `cleanup` object (`ProcessCleanupReport`).
 - Optional `tokio-util` feature: `Cancellation` for
   `tokio_util::sync::CancellationToken` and
   `InvocationContext::with_cancellation_token`. Cancellation can expose an

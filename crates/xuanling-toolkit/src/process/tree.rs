@@ -230,6 +230,13 @@ impl<T> AbortOnDrop<T> {
     pub(crate) async fn join(mut self) -> Result<T, tokio::task::JoinError> {
         (&mut self.handle).await
     }
+
+    /// Await the task without consuming the guard. Cancel-safe: dropping this
+    /// future (for example on a deadline) leaves the task running and still
+    /// owned by the guard.
+    pub(crate) async fn join_ref(&mut self) -> Result<T, tokio::task::JoinError> {
+        (&mut self.handle).await
+    }
 }
 
 impl<T> Drop for AbortOnDrop<T> {

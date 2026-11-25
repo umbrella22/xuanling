@@ -840,6 +840,34 @@ fn workspace_root_rejects_an_outside_base_dir_at_startup() {
 }
 
 #[test]
+fn invalid_process_cleanup_timeout_fails_startup() {
+    // Process-area plan P1: a zero drain deadline would discard every process
+    // call's output, so the binary refuses to start instead.
+    for (value, expected) in [
+        (
+            "0",
+            "XUANLING_PROCESS_CLEANUP_TIMEOUT_MS must be greater than zero",
+        ),
+        (
+            "soon",
+            "XUANLING_PROCESS_CLEANUP_TIMEOUT_MS must be an unsigned integer",
+        ),
+    ] {
+        let output = Command::new(binary())
+            .env("XUANLING_PROCESS_CLEANUP_TIMEOUT_MS", value)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run server with invalid cleanup timeout");
+        assert!(!output.status.success(), "{value}: startup must fail");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{value}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn eof_during_idle_closes_cleanly() {
     // Closing stdin after initialize/tools-list must let the server exit
     // cleanly (no hang, no panic).

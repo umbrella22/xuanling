@@ -22,6 +22,7 @@ use crate::PathAccess;
 use crate::error::{ToolError, ToolErrorCode};
 use crate::invocation::InvocationContext;
 use crate::process::ProcessStreamMode;
+use crate::process::cleanup::{attach_cleanup, drain_stop, settle_io};
 use crate::process::run::{
     StreamCapture, build_env, contained_default_cwd, drain_stream, resolve_stream_mode,
 };
@@ -326,6 +327,8 @@ pub async fn session_exec(
     let stdout_child = child.stdout.take();
     let stderr_child = child.stderr.take();
     let invocation_owner = uuid::Uuid::now_v7().to_string();
+    let cleanup_timeout = ctx.state().process_cleanup_timeout();
+    let (drain_stopper, drain_stop) = drain_stop();
     let stdout_task = AbortOnDrop::spawn(drain_stream(
         stdout_child,
         stdout_mode,
@@ -333,6 +336,7 @@ pub async fn session_exec(
         req.preview_max_bytes,
         invocation_owner.clone(),
         ctx.state().artifact_config().clone(),
+        drain_stop.clone(),
     ));
     let stderr_task = AbortOnDrop::spawn(drain_stream(
         stderr_child,
@@ -341,6 +345,7 @@ pub async fn session_exec(
         req.preview_max_bytes,
         invocation_owner,
         ctx.state().artifact_config().clone(),
+        drain_stop,
     ));
 
     let stdin_task = if let Some(input) = req.stdin.clone()
@@ -365,16 +370,24 @@ pub async fn session_exec(
                 abort_session_tasks(stdin_task, stdout_task, stderr_task).await;
                 return Err(io_err(error, "process.session.cleanup"));
             }
-            if let Some(t) = stdin_task {
-                let _ = t.join().await;
-            }
-            let _ = stdout_task.join().await;
-            let _ = stderr_task.join().await;
+            let settled = settle_io(
+                cleanup_timeout,
+                &drain_stopper,
+                stdin_task.into_iter().collect(),
+                vec![
+                    ("stdout".to_string(), stdout_task),
+                    ("stderr".to_string(), stderr_task),
+                ],
+            )
+            .await;
             process_tree_guard.disarm();
-            return Err(ToolError::new(
-                ToolErrorCode::Cancelled,
-                "process.session",
-                "operation cancelled",
+            return Err(attach_cleanup(
+                ToolError::new(
+                    ToolErrorCode::Cancelled,
+                    "process.session",
+                    "operation cancelled",
+                ),
+                settled.report,
             ));
         }
         if let Ok(r) =
@@ -403,13 +416,29 @@ pub async fn session_exec(
         abort_session_tasks(stdin_task, stdout_task, stderr_task).await;
         return Err(io_err(error, "process.session.cleanup"));
     }
-    if let Some(t) = stdin_task {
-        let _ = t.join().await;
-    }
-    let (stdout_capture, stderr_capture) = tokio::join!(stdout_task.join(), stderr_task.join());
-    let stdout_capture = stdout_capture.map_err(|error| join_err(error, "session.stdout"))??;
-    let stderr_capture = stderr_capture.map_err(|error| join_err(error, "session.stderr"))??;
+    // Settle stdin and the drains under the cleanup deadline: a descendant
+    // that left the containment unit can still hold an inherited pipe.
+    let settled = settle_io(
+        cleanup_timeout,
+        &drain_stopper,
+        stdin_task.into_iter().collect(),
+        vec![
+            ("stdout".to_string(), stdout_task),
+            ("stderr".to_string(), stderr_task),
+        ],
+    )
+    .await;
     process_tree_guard.disarm();
+    let cleanup = settled.report;
+    let mut drains = settled.drains.into_iter();
+    let stdout_capture = drains
+        .next()
+        .expect("stdout drain")
+        .map_err(|error| join_err(error, "session.stdout"))??;
+    let stderr_capture = drains
+        .next()
+        .expect("stderr drain")
+        .map_err(|error| join_err(error, "session.stderr"))??;
     let stdout = session_capture_parts(stdout_capture);
     let stderr = session_capture_parts(stderr_capture);
 
@@ -444,6 +473,7 @@ pub async fn session_exec(
         stderr_artifact: stderr.artifact,
         stderr_preview_bytes: stderr.preview_bytes,
         stderr_preview_lossy: stderr.preview_lossy,
+        cleanup,
     })
 }
 
