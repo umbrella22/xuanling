@@ -1,0 +1,15 @@
+{
+  "schema": "xuanling.peer.message/1",
+  "id": "0193f2a4-7c1e-7a3b-9f10-2b6c8d4e5f60",
+  "from": "alice",
+  "to": "bob",
+  "kind": "handoff",
+  "title": "Handoff: log verify follow-up",
+  "body": "Context for the next session.\n\nOpen items:\n- check head lag repair\n- {\"jsonrpc\":\"2.0\",\"method\":\"tools/call\"} is just text\n",
+  "refs": [
+    "crates/xuanling-peer/src/log.rs",
+    "https://example.invalid/issue/42"
+  ],
+  "created_at": "2026-11-25T15:30:00Z",
+  "in_reply_to": "0193f2a3-1111-7222-8333-444455556666"
+}
