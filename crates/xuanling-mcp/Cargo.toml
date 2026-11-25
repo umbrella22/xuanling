@@ -13,7 +13,7 @@ path = "src/main.rs"
 path = "src/lib.rs"
 
 [dependencies]
-xuanling-toolkit = { path = "../xuanling-toolkit", features = ["schemars"] }
+xuanling-toolkit = { path = "../xuanling-toolkit", features = ["schemars", "tokio-util"] }
 xuanling-memory = { path = "../xuanling-memory" }
 anyhow = "1"
 clap.workspace = true

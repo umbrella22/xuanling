@@ -10,6 +10,9 @@ rust-version.workspace = true
 # library embedder that does not publish tool schemas does not compile
 # schemars; xuanling-mcp enables it.
 schemars = ["dep:schemars"]
+# `impl Cancellation for tokio_util::sync::CancellationToken` and
+# `InvocationContext::with_cancellation_token`.
+tokio-util = ["dep:tokio-util"]
 test-fixtures = []
 
 [dependencies]
@@ -25,6 +28,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
+tokio-util = { version = "0.7.4", optional = true }
 uuid = { workspace = true, features = ["v4"] }
 walkdir = "2"
 

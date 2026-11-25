@@ -6,6 +6,8 @@
 //! expected to FAIL until the relevant wave implements the behavior; the
 //! failure must point at the missing behavior, not a build/fixture error.
 
+#[path = "contract/cancellation_token_contract.rs"]
+mod cancellation_token_contract;
 #[path = "contract/capability_contract.rs"]
 mod capability_contract;
 #[path = "contract/coexistence.rs"]

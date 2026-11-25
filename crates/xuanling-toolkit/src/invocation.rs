@@ -38,6 +38,28 @@ use crate::state::ToolkitState;
 pub trait Cancellation: Send + Sync {
     /// Returns `true` once the operation should stop.
     fn is_cancelled(&self) -> bool;
+
+    /// An event-driven future that completes on cancellation, when the
+    /// implementation has one. `None` (the default) makes
+    /// [`InvocationContext::cancellation_blocking`] fall back to polling
+    /// [`is_cancelled`](Cancellation::is_cancelled) every 25ms.
+    fn cancelled_future(&self) -> Option<CancelFuture> {
+        None
+    }
+}
+
+/// `tokio_util::sync::CancellationToken` is a first-class cancellation handle
+/// (feature `tokio-util`): waits wake on cancel instead of polling.
+#[cfg(feature = "tokio-util")]
+impl Cancellation for tokio_util::sync::CancellationToken {
+    #[inline]
+    fn is_cancelled(&self) -> bool {
+        tokio_util::sync::CancellationToken::is_cancelled(self)
+    }
+
+    fn cancelled_future(&self) -> Option<CancelFuture> {
+        Some(Box::pin(self.clone().cancelled_owned()))
+    }
 }
 
 /// Never-cancelling handle, used by default and by tests that don't care.
@@ -115,6 +137,14 @@ impl InvocationContext {
         self
     }
 
+    /// Observe a `tokio_util` [`CancellationToken`](tokio_util::sync::CancellationToken)
+    /// (feature `tokio-util`). Equivalent to
+    /// `with_cancellation(Arc::new(token))`.
+    #[cfg(feature = "tokio-util")]
+    pub fn with_cancellation_token(self, token: tokio_util::sync::CancellationToken) -> Self {
+        self.with_cancellation(Arc::new(token))
+    }
+
     pub fn with_default_namespace(mut self, namespace: impl Into<String>) -> Self {
         self.default_namespace = Some(namespace.into());
         self
@@ -175,10 +205,13 @@ impl InvocationContext {
     /// long-running tools (`process_run`, recursive traversals) to race against
     /// cancellation in `tokio::select!`.
     ///
-    /// Polls `is_cancelled` every 25ms. The MCP server adapter may supply a
-    /// tighter integration via `rmcp`'s token, but the polling baseline is
-    /// sufficient and runtime-agnostic.
+    /// Uses the handle's [`Cancellation::cancelled_future`] when it has one
+    /// (a `CancellationToken` wakes immediately); otherwise polls
+    /// `is_cancelled` every 25ms.
     pub fn cancellation_blocking(&self) -> CancelFuture {
+        if let Some(future) = self.cancellation.cancelled_future() {
+            return future;
+        }
         let token = Arc::clone(&self.cancellation);
         Box::pin(async move {
             while !token.is_cancelled() {

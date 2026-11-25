@@ -1014,6 +1014,12 @@ impl Cancellation for RmcpCancellation {
                 .as_ref()
                 .is_some_and(|expired| expired.load(Ordering::Acquire))
     }
+
+    // The deadline timer cancels this same token, so one wake-up covers both
+    // user cancellation and the soft timeout.
+    fn cancelled_future(&self) -> Option<xuanling_toolkit::invocation::CancelFuture> {
+        Some(Box::pin(self.token.clone().cancelled_owned()))
+    }
 }
 
 /// Per-dispatch cancellation scope. A timeout hint is deliberately an MCP
