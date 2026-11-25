@@ -142,7 +142,7 @@ async fn assist_baseline_scope_and_case_relevance_differential() {
         .unwrap();
     assert_eq!(
         rust_only.items[0].record.id, "rust-only",
-        "old lexical matching has no hardware/symptom gate"
+        "old lexical matching has no entity/symptom gate"
     );
     assert!(
         !direct.items[0].reasons.is_empty(),
@@ -222,4 +222,17 @@ async fn assist_read_snapshot_stays_on_one_wal_version_until_reopened() {
             .await
             .unwrap();
     assert_eq!(version, "3");
+}
+
+#[test]
+fn assist_sample_case_taxonomy_fixture_is_a_valid_taxonomy() {
+    use xuanling_memory::assist_case::CaseTaxonomy;
+
+    // The hardware vocabulary is only a recall fixture, not a production schema.
+    let taxonomy: CaseTaxonomy =
+        serde_json::from_str(include_str!("../fixtures/case-taxonomy-hardware.json")).unwrap();
+    assert!(taxonomy.is_valid());
+    assert_eq!(taxonomy.current_entity, "s31");
+    let legacy = r#"{"current_board":"s31","boards":[{"id":"s31"}],"symptoms":[]}"#;
+    assert!(serde_json::from_str::<CaseTaxonomy>(legacy).is_err());
 }
