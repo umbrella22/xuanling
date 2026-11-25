@@ -322,23 +322,12 @@ fn assist_readonly_missing_db_and_exact_wal_snapshot() {
     assert_eq!(std::fs::read(wal).unwrap(), wal_bytes);
 }
 
-fn hardware() -> Value {
-    json!({
-        "current_board":"s31",
-        "boards":[
-            {"id":"s31","chip_family":"test-f","similar_group":"test-panel"},
-            {"id":"b2","chip_family":"test-f"},
-            {"id":"r2","similar_group":"test-panel"},
-            {"id":"q3","chip_family":"test-other"}
-        ],
-        "symptoms":[
-            {"id":"horizontal-stripes","aliases":["横纹"],"generic_aliases":["花屏"]},
-            {"id":"dropped-frames","aliases":["掉帧"]},
-            {"id":"boot-black","aliases":["启动黑屏"]}
-        ],
-        "conditions":[{"id":"partial-refresh","aliases":["局刷"]},{"id":"full-refresh-ok","aliases":["全刷正常"]}],
-        "checks":[{"id":"dma-input","aliases":["检查 DMA 输入"]},{"id":"refresh-queue","aliases":["检查刷新队列"]},{"id":"reset-line","aliases":["检查复位"]}]
-    })
+/// Sample case taxonomy. Hardware vocabulary is only a recall test fixture.
+const TAXONOMY: &str =
+    include_str!("../../../xuanling-memory/tests/fixtures/case-taxonomy-hardware.json");
+
+fn taxonomy() -> Value {
+    serde_json::from_str(TAXONOMY).unwrap()
 }
 
 const CORPUS: &str =
@@ -370,14 +359,14 @@ fn seed_case_corpus(writer: &mut Peer) -> Value {
 }
 
 #[test]
-fn assist_active_case_search_checks_family_board_group_and_legacy_aliases() {
+fn assist_active_case_search_checks_parent_peer_group_and_legacy_aliases() {
     let tmp = tempfile::tempdir().unwrap();
     let config_path = tmp.path().join("binding.json");
     let db = tmp.path().join("memory.db");
     let (mut writer, _) = Peer::start("--memory-db", &db);
     seed_case_corpus(&mut writer);
     let mut cfg = binding(&db);
-    cfg["hardware"] = hardware();
+    cfg["taxonomy"] = taxonomy();
     write_binding(&config_path, &cfg);
     let (mut agent, _) = Peer::start("--memory-assist-config", &config_path);
     let results = |agent: &mut Peer, query: &str| {
@@ -410,7 +399,7 @@ fn assist_active_case_search_checks_family_board_group_and_legacy_aliases() {
 }
 
 #[test]
-fn assist_conditions_outrank_generic_board_and_results_keep_original_evidence() {
+fn assist_conditions_outrank_generic_entity_and_results_keep_original_evidence() {
     let tmp = tempfile::tempdir().unwrap();
     let config_path = tmp.path().join("binding.json");
     let db = tmp.path().join("memory.db");
@@ -426,7 +415,7 @@ fn assist_conditions_outrank_generic_board_and_results_keep_original_evidence() 
             scope,
             &format!("noise-{n:02}"),
             json!({
-                "kind":"solution","content":format!("Q3 局刷横纹 synthetic noise {n:02}"),"tags":["xl:board:q3","xl:symptom:horizontal-stripes"]
+                "kind":"solution","content":format!("Q3 局刷横纹 synthetic noise {n:02}"),"tags":["xl:entity:q3","xl:symptom:horizontal-stripes"]
             }),
             true,
         );
@@ -438,12 +427,12 @@ fn assist_conditions_outrank_generic_board_and_results_keep_original_evidence() 
         "archive-me",
         json!({
             "kind":"solution","content":"B2 局刷横纹 fixture-token-canary /private/canary.log",
-            "tags":["xl:board:b2","xl:symptom:horizontal-stripes","xl:condition:partial-refresh","xl:condition:full-refresh-ok","xl:check:dma-input"]
+            "tags":["xl:entity:b2","xl:symptom:horizontal-stripes","xl:condition:partial-refresh","xl:condition:full-refresh-ok","xl:check:dma-input"]
         }),
         true,
     );
     let mut cfg = binding(&db);
-    cfg["hardware"] = hardware();
+    cfg["taxonomy"] = taxonomy();
     write_binding(&config_path, &cfg);
     let (mut agent, _) = Peer::start("--memory-assist-config", &config_path);
     let args =
@@ -471,13 +460,13 @@ fn assist_conditions_outrank_generic_board_and_results_keep_original_evidence() 
         ids,
         fixture["expected_order"].as_array().unwrap().as_slice()
     );
-    assert_eq!(result["items"][0]["observed_board"], "b2");
-    assert_eq!(result["items"][0]["hardware_match"], "same_chip_family");
+    assert_eq!(result["items"][0]["observed_entity"], "b2");
+    assert_eq!(result["items"][0]["entity_match"], "same_parent");
     assert_eq!(result["items"][0]["matching_condition_count"], 2);
-    assert_eq!(result["items"][0]["current_board_verification"], "pending");
+    assert_eq!(result["items"][0]["current_entity_verification"], "pending");
     assert_eq!(result["items"][0]["scope"], source);
     assert_eq!(result["items"][0]["checks"], json!(["dma-input"]));
-    assert_eq!(result["items"][1]["symptom_match"], "generic_same_board");
+    assert_eq!(result["items"][1]["symptom_match"], "generic_same_entity");
     let source_ref = &result["items"][0];
     let lookup_args = json!({"scope":source_ref["scope"],"revision":source_ref["revision"],"record_id":source_ref["record_id"]});
     let referenced = data(agent.call("memory_assist_get", lookup_args.clone()));
@@ -508,7 +497,7 @@ fn control_config(db: &Path) -> Value {
     let mut config = binding(db);
     config["mode"] = json!("control");
     config["actor_id"] = json!("synthetic-human");
-    config["hardware"] = hardware();
+    config["taxonomy"] = taxonomy();
     config
 }
 
@@ -544,7 +533,7 @@ fn assist_control_proposes_decision_and_independent_observation() {
         &source,
         "b2-source",
         json!({
-            "kind":"solution", "content":"B2 reported horizontal stripes", "tags":["xl:board:b2"]
+            "kind":"solution", "content":"B2 reported horizontal stripes", "tags":["xl:entity:b2"]
         }),
         true,
     );
@@ -584,7 +573,7 @@ fn assist_control_proposes_decision_and_independent_observation() {
         obs["proposal"]["payload"]["tags"]
             .as_array()
             .unwrap()
-            .contains(&json!("xl:board:s31"))
+            .contains(&json!("xl:entity:s31"))
     );
     let original = data(writer.call(
         "memory_get",

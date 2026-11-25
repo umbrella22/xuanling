@@ -6,16 +6,16 @@
   "conditions": ["partial-refresh", "full-refresh-ok"],
   "expected_order": ["same-family-specific", "same-board-generic"],
   "records": [
-    {"id":"same-family-specific","project":"project-a","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。检查 DMA 输入。","tags":["xl:board:b2","xl:symptom:horizontal-stripes","xl:condition:partial-refresh","xl:condition:full-refresh-ok","xl:check:dma-input"]},
-    {"id":"same-board-generic","project":"project-b","title":"S31 花屏","body":"S31 花屏。","tags":["xl:board:s31"]},
-    {"id":"similar-board","project":"project-a","title":"R2 掉帧","body":"R2 掉帧。检查刷新队列。","tags":["xl:board:r2","xl:symptom:dropped-frames","xl:check:refresh-queue"]},
+    {"id":"same-family-specific","project":"project-a","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。检查 DMA 输入。","tags":["xl:entity:b2","xl:symptom:horizontal-stripes","xl:condition:partial-refresh","xl:condition:full-refresh-ok","xl:check:dma-input"]},
+    {"id":"same-board-generic","project":"project-b","title":"S31 花屏","body":"S31 花屏。","tags":["xl:entity:s31"]},
+    {"id":"similar-board","project":"project-a","title":"R2 掉帧","body":"R2 掉帧。检查刷新队列。","tags":["xl:entity:r2","xl:symptom:dropped-frames","xl:check:refresh-queue"]},
     {"id":"legacy-board","project":"project-a","title":"B2 启动黑屏","body":"B2 启动黑屏。检查复位。","tags":[]},
     {"id":"board-identifier-substring","project":"project-a","title":"B20 启动黑屏","body":"B20 启动黑屏。","tags":[]},
-    {"id":"wrong-family","project":"project-a","title":"Q3 局刷横纹","body":"Q3 局刷横纹；全刷正常。","tags":["xl:board:q3","xl:symptom:horizontal-stripes","xl:condition:partial-refresh"]},
+    {"id":"wrong-family","project":"project-a","title":"Q3 局刷横纹","body":"Q3 局刷横纹；全刷正常。","tags":["xl:entity:q3","xl:symptom:horizontal-stripes","xl:condition:partial-refresh"]},
     {"id":"rust-only","project":"project-b","title":"Rust 工具链","body":"Rust 交叉编译记录。","tags":["rust"]},
-    {"id":"private-result","project":"project-private","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。私有内容。","tags":["xl:board:b2","xl:symptom:horizontal-stripes"]},
-    {"id":"other-namespace","namespace":"synthetic-private","project":"project-a","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。另一 namespace。","tags":["xl:board:b2","xl:symptom:horizontal-stripes"]},
-    {"id":"private-workspace","project":"project-a","workspace":"private-workspace","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。私有工作区。","tags":["xl:board:b2","xl:symptom:horizontal-stripes"]},
-    {"id":"pending-result","project":"project-a","pending":true,"title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。待审。","tags":["xl:board:b2","xl:symptom:horizontal-stripes"]}
+    {"id":"private-result","project":"project-private","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。私有内容。","tags":["xl:entity:b2","xl:symptom:horizontal-stripes"]},
+    {"id":"other-namespace","namespace":"synthetic-private","project":"project-a","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。另一 namespace。","tags":["xl:entity:b2","xl:symptom:horizontal-stripes"]},
+    {"id":"private-workspace","project":"project-a","workspace":"private-workspace","title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。私有工作区。","tags":["xl:entity:b2","xl:symptom:horizontal-stripes"]},
+    {"id":"pending-result","project":"project-a","pending":true,"title":"B2 局刷横纹","body":"B2 局刷横纹；全刷正常。待审。","tags":["xl:entity:b2","xl:symptom:horizontal-stripes"]}
   ]
 }

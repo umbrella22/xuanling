@@ -1,4 +1,9 @@
-//! Deterministic hardware retrieval over an already authorized snapshot.
+//! Deterministic case retrieval over an already authorized snapshot.
+//!
+//! The host supplies a domain-neutral [`CaseTaxonomy`]: the entities a case
+//! can be observed on (with an optional parent and peer group), the symptoms,
+//! the conditions and the checks, each with aliases. Recall never depends on
+//! a particular domain vocabulary.
 
 use std::collections::BTreeSet;
 
@@ -8,11 +13,14 @@ use serde::{Deserialize, Serialize};
 use crate::retrieval::normalize_match_text;
 use crate::scope::MemoryScope;
 
+/// Tag prefix naming the registered entity a record was observed on.
+pub const ENTITY_TAG_PREFIX: &str = "xl:entity:";
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct HardwareCatalog {
-    pub current_board: String,
-    pub boards: Vec<Board>,
+pub struct CaseTaxonomy {
+    pub current_entity: String,
+    pub entities: Vec<Entity>,
     pub symptoms: Vec<Symptom>,
     #[serde(default)]
     pub conditions: Vec<Term>,
@@ -20,14 +28,16 @@ pub struct HardwareCatalog {
     pub checks: Vec<Term>,
 }
 
+/// A registered entity. `parent` is the broader class the entity belongs to;
+/// `peer_group` groups entities that are interchangeable for recall.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Board {
+pub struct Entity {
     pub id: String,
     #[serde(default)]
     aliases: Vec<String>,
-    chip_family: Option<String>,
-    similar_group: Option<String>,
+    parent: Option<String>,
+    peer_group: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -57,17 +67,17 @@ pub fn valid_case_id(id: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
-impl HardwareCatalog {
+impl CaseTaxonomy {
     pub fn is_valid(&self) -> bool {
         self.current().is_some()
-            && unique_ids(self.boards.iter().map(|entry| entry.id.as_str()))
+            && unique_ids(self.entities.iter().map(|entry| entry.id.as_str()))
             && unique_ids(self.symptoms.iter().map(|entry| entry.id.as_str()))
             && unique_ids(self.conditions.iter().map(|entry| entry.id.as_str()))
             && unique_ids(self.checks.iter().map(|entry| entry.id.as_str()))
-            && self.boards.iter().all(|board| {
-                valid_aliases(&board.aliases)
-                    && board.chip_family.as_deref().is_none_or(valid_case_id)
-                    && board.similar_group.as_deref().is_none_or(valid_case_id)
+            && self.entities.iter().all(|entity| {
+                valid_aliases(&entity.aliases)
+                    && entity.parent.as_deref().is_none_or(valid_case_id)
+                    && entity.peer_group.as_deref().is_none_or(valid_case_id)
             })
             && self
                 .symptoms
@@ -80,10 +90,10 @@ impl HardwareCatalog {
                 .all(|entry| valid_aliases(&entry.aliases))
     }
 
-    fn current(&self) -> Option<&Board> {
-        self.boards
+    fn current(&self) -> Option<&Entity> {
+        self.entities
             .iter()
-            .find(|board| board.id == self.current_board)
+            .find(|entity| entity.id == self.current_entity)
     }
 }
 
@@ -104,18 +114,18 @@ fn valid_aliases(aliases: &[String]) -> bool {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum HardwareMatch {
+pub enum EntityMatch {
     Unconfirmed,
-    SameChipFamily,
-    SimilarBoard,
-    SameBoard,
+    SameParent,
+    SamePeerGroup,
+    SameEntity,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SymptomMatch {
     LiteralOnly,
-    GenericSameBoard,
+    GenericSameEntity,
     Specific,
 }
 
@@ -134,15 +144,15 @@ pub struct CaseHit {
     pub record_id: String,
     pub revision: u64,
     pub content_sha256: String,
-    pub observed_board: Option<String>,
+    pub observed_entity: Option<String>,
     pub symptom: Option<String>,
     pub conditions: Vec<String>,
     pub checks: Vec<String>,
     pub matching_condition_count: usize,
-    pub hardware_match: HardwareMatch,
+    pub entity_match: EntityMatch,
     pub symptom_match: SymptomMatch,
     pub evidence: EvidenceStatus,
-    pub current_board_verification: &'static str,
+    pub current_entity_verification: &'static str,
 }
 
 impl CaseHit {
@@ -154,13 +164,13 @@ impl CaseHit {
             .then_with(|| self.revision.cmp(&other.revision))
     }
 
-    fn relevance(&self) -> (bool, usize, SymptomMatch, HardwareMatch, usize) {
+    fn relevance(&self) -> (bool, usize, SymptomMatch, EntityMatch, usize) {
         (
-            self.hardware_match != HardwareMatch::Unconfirmed
+            self.entity_match != EntityMatch::Unconfirmed
                 && self.symptom_match != SymptomMatch::LiteralOnly,
             self.matching_condition_count,
             self.symptom_match,
-            self.hardware_match,
+            self.entity_match,
             self.checks.len(),
         )
     }
@@ -178,7 +188,7 @@ pub(crate) struct CaseRow {
 }
 
 pub(crate) struct CaseMatcher<'a> {
-    catalog: Option<&'a HardwareCatalog>,
+    taxonomy: Option<&'a CaseTaxonomy>,
     symptom: Option<&'a Symptom>,
     literal: String,
     conditions: BTreeSet<&'a str>,
@@ -187,23 +197,23 @@ pub(crate) struct CaseMatcher<'a> {
 
 impl<'a> CaseMatcher<'a> {
     pub(crate) fn new(
-        catalog: Option<&'a HardwareCatalog>,
+        taxonomy: Option<&'a CaseTaxonomy>,
         symptom: &str,
         conditions: &[String],
         automatic: bool,
     ) -> Self {
         let literal = normalize_match_text(symptom);
-        let symptom = catalog.and_then(|catalog| {
+        let symptom = taxonomy.and_then(|taxonomy| {
             unique_match(
-                catalog
+                taxonomy
                     .symptoms
                     .iter()
                     .filter(|entry| contains_term(&literal, &entry.id, &entry.aliases)),
             )
         });
-        let conditions = catalog
+        let conditions = taxonomy
             .into_iter()
-            .flat_map(|catalog| &catalog.conditions)
+            .flat_map(|taxonomy| &taxonomy.conditions)
             .filter(|entry| {
                 conditions.iter().any(|condition| {
                     contains_term(&normalize_match_text(condition), &entry.id, &entry.aliases)
@@ -212,7 +222,7 @@ impl<'a> CaseMatcher<'a> {
             .map(|entry| entry.id.as_str())
             .collect();
         Self {
-            catalog,
+            taxonomy,
             symptom,
             literal,
             conditions,
@@ -226,25 +236,22 @@ impl<'a> CaseMatcher<'a> {
 
     pub(crate) fn classify(&self, row: CaseRow) -> Option<CaseHit> {
         let text = normalize_match_text(&format!("{}\n{}", row.title, row.content));
-        let board = self
-            .catalog
-            .and_then(|catalog| observed_board(catalog, &row.tags, &text));
-        let hardware = match (self.catalog.and_then(HardwareCatalog::current), board) {
-            (Some(current), Some(observed)) if current.id == observed.id => {
-                HardwareMatch::SameBoard
+        let entity = self
+            .taxonomy
+            .and_then(|taxonomy| observed_entity(taxonomy, &row.tags, &text));
+        let entity_match = match (self.taxonomy.and_then(CaseTaxonomy::current), entity) {
+            (Some(current), Some(observed)) if current.id == observed.id => EntityMatch::SameEntity,
+            (Some(current), Some(observed))
+                if current.peer_group.is_some() && current.peer_group == observed.peer_group =>
+            {
+                EntityMatch::SamePeerGroup
             }
             (Some(current), Some(observed))
-                if current.similar_group.is_some()
-                    && current.similar_group == observed.similar_group =>
+                if current.parent.is_some() && current.parent == observed.parent =>
             {
-                HardwareMatch::SimilarBoard
+                EntityMatch::SameParent
             }
-            (Some(current), Some(observed))
-                if current.chip_family.is_some() && current.chip_family == observed.chip_family =>
-            {
-                HardwareMatch::SameChipFamily
-            }
-            _ => HardwareMatch::Unconfirmed,
+            _ => EntityMatch::Unconfirmed,
         };
         let symptom_tags: Vec<_> = tag_values(&row.tags, "xl:symptom:").collect();
         let symptom = match self.symptom {
@@ -257,18 +264,18 @@ impl<'a> CaseMatcher<'a> {
             }
             Some(want)
                 if symptom_tags.is_empty()
-                    && hardware == HardwareMatch::SameBoard
+                    && entity_match == EntityMatch::SameEntity
                     && want
                         .generic_aliases
                         .iter()
                         .any(|alias| contains_phrase(&text, alias)) =>
             {
-                SymptomMatch::GenericSameBoard
+                SymptomMatch::GenericSameEntity
             }
             _ => SymptomMatch::LiteralOnly,
         };
         let comparable =
-            hardware != HardwareMatch::Unconfirmed && symptom != SymptomMatch::LiteralOnly;
+            entity_match != EntityMatch::Unconfirmed && symptom != SymptomMatch::LiteralOnly;
         if !comparable
             && (self.automatic
                 || (!contains_phrase(&text, &self.literal) && symptom == SymptomMatch::LiteralOnly))
@@ -277,13 +284,13 @@ impl<'a> CaseMatcher<'a> {
         }
 
         let conditions = collect_terms(
-            self.catalog.map(|catalog| catalog.conditions.as_slice()),
+            self.taxonomy.map(|taxonomy| taxonomy.conditions.as_slice()),
             &row.tags,
             "xl:condition:",
             &text,
         );
         let checks = collect_terms(
-            self.catalog.map(|catalog| catalog.checks.as_slice()),
+            self.taxonomy.map(|taxonomy| taxonomy.checks.as_slice()),
             &row.tags,
             "xl:check:",
             &text,
@@ -292,7 +299,7 @@ impl<'a> CaseMatcher<'a> {
             .iter()
             .filter(|id| self.conditions.contains(id.as_str()))
             .count();
-        let evidence = if board.is_some() && !checks.is_empty() {
+        let evidence = if entity.is_some() && !checks.is_empty() {
             EvidenceStatus::SourceRecord
         } else {
             EvidenceStatus::Incomplete
@@ -302,7 +309,7 @@ impl<'a> CaseMatcher<'a> {
             record_id: row.record_id,
             revision: row.revision,
             content_sha256: row.content_sha256,
-            observed_board: board.map(|board| board.id.clone()),
+            observed_entity: entity.map(|entity| entity.id.clone()),
             symptom: self
                 .symptom
                 .filter(|_| symptom != SymptomMatch::LiteralOnly)
@@ -310,10 +317,10 @@ impl<'a> CaseMatcher<'a> {
             conditions,
             checks,
             matching_condition_count: condition_matches,
-            hardware_match: hardware,
+            entity_match,
             symptom_match: symptom,
             evidence,
-            current_board_verification: "pending",
+            current_entity_verification: "pending",
         })
     }
 }
@@ -339,19 +346,19 @@ fn collect_terms(
     values
 }
 
-fn observed_board<'a>(
-    catalog: &'a HardwareCatalog,
+fn observed_entity<'a>(
+    taxonomy: &'a CaseTaxonomy,
     tags: &[String],
     text: &str,
-) -> Option<&'a Board> {
-    let ids: Vec<_> = tag_values(tags, "xl:board:").collect();
+) -> Option<&'a Entity> {
+    let ids: Vec<_> = tag_values(tags, ENTITY_TAG_PREFIX).collect();
     match ids.as_slice() {
-        [id] => catalog.boards.iter().find(|entry| entry.id == *id),
+        [id] => taxonomy.entities.iter().find(|entry| entry.id == *id),
         [] => unique_match(
-            catalog
-                .boards
+            taxonomy
+                .entities
                 .iter()
-                .filter(|board| contains_term(text, &board.id, &board.aliases)),
+                .filter(|entity| contains_term(text, &entity.id, &entity.aliases)),
         ),
         _ => None,
     }

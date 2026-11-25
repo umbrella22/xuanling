@@ -1880,19 +1880,19 @@ pub(crate) async fn assist_search(
     input: crate::assist::SearchInput,
 ) -> Result<CallToolResult, McpError> {
     use crate::assist::{SearchMode, domain_failure, result};
-    use tk_memory::assist_case::HardwareCatalog;
+    use tk_memory::assist_case::CaseTaxonomy;
 
-    let hardware: Option<HardwareCatalog> = binding
-        .hardware
+    let taxonomy: Option<CaseTaxonomy> = binding
+        .taxonomy
         .as_ref()
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()
-        .map_err(|_| McpError::invalid_params("invalid host hardware catalog", None))?;
-    if hardware.as_ref().is_some_and(|catalog| !catalog.is_valid()) {
-        return Err(McpError::invalid_params(
-            "invalid host hardware catalog",
-            None,
-        ));
+        .map_err(|_| McpError::invalid_params("invalid host case taxonomy", None))?;
+    if taxonomy
+        .as_ref()
+        .is_some_and(|taxonomy| !taxonomy.is_valid())
+    {
+        return Err(McpError::invalid_params("invalid host case taxonomy", None));
     }
     let scopes: Vec<_> = std::iter::once(binding.project_scope())
         .chain(binding.read_scopes.iter().cloned())
@@ -1901,7 +1901,7 @@ pub(crate) async fn assist_search(
         .recall_cases(
             &binding.namespace,
             &scopes,
-            hardware.as_ref(),
+            taxonomy.as_ref(),
             &input.symptom,
             &input.conditions,
             matches!(input.mode, SearchMode::Automatic),

@@ -1,0 +1,23 @@
+{
+  "current_entity": "s31",
+  "entities": [
+    {"id": "s31", "parent": "test-f", "peer_group": "test-panel"},
+    {"id": "b2", "parent": "test-f"},
+    {"id": "r2", "peer_group": "test-panel"},
+    {"id": "q3", "parent": "test-other"}
+  ],
+  "symptoms": [
+    {"id": "horizontal-stripes", "aliases": ["横纹"], "generic_aliases": ["花屏"]},
+    {"id": "dropped-frames", "aliases": ["掉帧"]},
+    {"id": "boot-black", "aliases": ["启动黑屏"]}
+  ],
+  "conditions": [
+    {"id": "partial-refresh", "aliases": ["局刷"]},
+    {"id": "full-refresh-ok", "aliases": ["全刷正常"]}
+  ],
+  "checks": [
+    {"id": "dma-input", "aliases": ["检查 DMA 输入"]},
+    {"id": "refresh-queue", "aliases": ["检查刷新队列"]},
+    {"id": "reset-line", "aliases": ["检查复位"]}
+  ]
+}

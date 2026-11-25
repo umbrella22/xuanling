@@ -2117,7 +2117,7 @@ impl super::AssistReadSnapshot {
         &mut self,
         namespace: &str,
         scopes: &[MemoryScope],
-        hardware: Option<&crate::assist_case::HardwareCatalog>,
+        taxonomy: Option<&crate::assist_case::CaseTaxonomy>,
         symptom: &str,
         conditions: &[String],
         automatic: bool,
@@ -2126,7 +2126,7 @@ impl super::AssistReadSnapshot {
         const PAGE_SIZE: usize = 64;
         const RESULT_LIMIT: usize = 2;
 
-        let matcher = CaseMatcher::new(hardware, symptom, conditions, automatic);
+        let matcher = CaseMatcher::new(taxonomy, symptom, conditions, automatic);
         if scopes.is_empty() || !matcher.eligible() {
             return Ok(Vec::new());
         }

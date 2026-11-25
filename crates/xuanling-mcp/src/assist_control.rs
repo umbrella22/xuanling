@@ -4,7 +4,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use xuanling_memory::assist_case::{HardwareCatalog, valid_case_id};
+use xuanling_memory::assist_case::{CaseTaxonomy, ENTITY_TAG_PREFIX, valid_case_id};
 use xuanling_memory::proposal::{
     CandidateCreateRequest, CandidateGetRequest, CandidateReplaceRequest, MemoryPayload,
     ProposalView, RecordGetRequest,
@@ -128,7 +128,7 @@ impl AssistServer {
                 before: prepared.before,
                 after: prepared.after,
                 evidence_kind: match req.operation {
-                    ProposalOperation::ObservationCreate => "current_board_observation",
+                    ProposalOperation::ObservationCreate => "current_entity_observation",
                     _ => "user_decision",
                 },
                 source_status: prepared.source_status,
@@ -261,23 +261,23 @@ async fn prepare_observation(
     binding: &Binding,
     observation: &Observation,
 ) -> Result<Prepared, ToolError> {
-    let catalog: HardwareCatalog = binding
-        .hardware
+    let taxonomy: CaseTaxonomy = binding
+        .taxonomy
         .as_ref()
-        .ok_or_else(|| invalid("host hardware catalog required"))
-        .and_then(|hardware| {
-            serde_json::from_value(hardware.clone())
-                .map_err(|_| invalid("invalid host hardware catalog"))
+        .ok_or_else(|| invalid("host case taxonomy required"))
+        .and_then(|taxonomy| {
+            serde_json::from_value(taxonomy.clone())
+                .map_err(|_| invalid("invalid host case taxonomy"))
         })?;
-    if !catalog.is_valid()
-        || !catalog
+    if !taxonomy.is_valid()
+        || !taxonomy
             .symptoms
             .iter()
             .any(|entry| entry.id == observation.symptom)
         || observation.checks.is_empty()
         || !valid_note(&observation.evidence_note)
-        || !registered_terms(&observation.conditions, &catalog.conditions)
-        || !registered_terms(&observation.checks, &catalog.checks)
+        || !registered_terms(&observation.conditions, &taxonomy.conditions)
+        || !registered_terms(&observation.checks, &taxonomy.checks)
     {
         return Err(invalid(
             "registered clues and an observed check are required",
@@ -285,7 +285,7 @@ async fn prepare_observation(
     }
     let mut tags = vec![
         ASSIST_TAG.into(),
-        format!("xl:board:{}", catalog.current_board),
+        format!("{ENTITY_TAG_PREFIX}{}", taxonomy.current_entity),
         format!("xl:symptom:{}", observation.symptom),
     ];
     tags.extend(
@@ -304,7 +304,7 @@ async fn prepare_observation(
     tags.dedup();
     let mut content = format!(
         "{}: {}\n{}",
-        catalog.current_board, observation.symptom, observation.evidence_note
+        taxonomy.current_entity, observation.symptom, observation.evidence_note
     );
     let source_status = if let Some(source) = &observation.source {
         if !binding.permits_read(&source.scope)
@@ -333,12 +333,12 @@ async fn prepare_observation(
         ));
         "source_record"
     } else {
-        "current_board_only"
+        "current_entity_only"
     };
     Ok(Prepared {
         payload: payload(
             MemoryKind::Solution,
-            format!("{} {}", catalog.current_board, observation.symptom),
+            format!("{} {}", taxonomy.current_entity, observation.symptom),
             content,
             tags,
         ),

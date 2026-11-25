@@ -48,7 +48,7 @@ pub(crate) struct Binding {
     generation: u64,
     #[serde(default)]
     pub(crate) read_scopes: Vec<MemoryScope>,
-    pub(crate) hardware: Option<Value>,
+    pub(crate) taxonomy: Option<Value>,
     actor_id: Option<String>,
 }
 
@@ -200,7 +200,7 @@ impl AssistServer {
             Mode::Agent => vec![
                 read_tool::<SearchInput, SearchOutput>(
                     SEARCH,
-                    "Find approved hardware observations within the host's exact read grants.",
+                    "Find approved case observations within the host's exact read grants.",
                 ),
                 read_tool::<GetInput, GetOutput>(
                     GET,
