@@ -64,6 +64,18 @@ ZCode projection from the same source commit.
 - Added a contract test showing that cancelling `process_run` through the
   invocation context terminates background descendants.
 
+### Changed
+
+- Generalize the Memory Assist case catalog into a domain-neutral case
+  taxonomy. This is a breaking rename of the unreleased binding and output
+  contract: binding field `hardware` → `taxonomy`, record tag `xl:board:` →
+  `xl:entity:`, `current_board`/`boards` → `current_entity`/`entities`,
+  `chip_family` → `parent`, `similar_group` → `peer_group`, and `board` →
+  `entity` in search output (`observed_entity`, `entity_match` values
+  `same_entity`/`same_parent`/`same_peer_group`, `generic_same_entity`,
+  `current_entity_verification`). The DSH Memory Assist adapter and its
+  fixtures use the new names.
+
 ### Compatibility and limits
 
 - Library embedders must pass a `FilesystemScope` and a `ToolkitState` and
@@ -72,6 +84,14 @@ ZCode projection from the same source commit.
 - MCP users who relied on implicit full filesystem access must pass
   `--unrestricted` or configure explicit roots.
 - The workspace version is not bumped here; it changes in the release commit.
+- A Memory Assist binding that still uses the old field names is rejected as
+  a whole: the binding and the taxonomy reject unknown fields, and there is no
+  alias.
+- Records tagged with the old `xl:board:` prefix are not migrated. They are
+  recalled only when the entity id or an alias matches their title or content
+  text, never through the tag.
+- Recall ordering, the 750 ms budget and the 8 KB projection limit are
+  unchanged.
 
 ## 0.11.2 - 2026-11-11
 
