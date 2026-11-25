@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,7 @@ use crate::PathAccess;
 use crate::error::{ToolError, ToolErrorCode};
 use crate::fs::sha256_hex;
 use crate::invocation::InvocationContext;
+use crate::state::ToolkitState;
 
 /// ChangeSet lifecycle state (plan §8.1).
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -73,9 +74,17 @@ struct ChangeSetMember {
     after_hash: String,
 }
 
-fn store() -> &'static Mutex<HashMap<String, ChangeSet>> {
-    static S: OnceLock<Mutex<HashMap<String, ChangeSet>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(HashMap::new()))
+/// ChangeSet registry owned by one [`ToolkitState`]. Ids issued through one
+/// state are not resolvable through another.
+#[derive(Default)]
+pub(crate) struct ChangeSetStore {
+    entries: Mutex<HashMap<String, ChangeSet>>,
+}
+
+impl ChangeSetStore {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, ChangeSet>> {
+        self.entries.lock().expect("changeset store not poisoned")
+    }
 }
 
 fn next_id() -> String {
@@ -98,13 +107,21 @@ pub struct AppliedChange {
 /// Register a change that has just been atomically applied to `path`. The
 /// caller supplies the exact before/after bytes; the store keeps the before
 /// bytes as a recovery buffer. State is `AppliedAwaitingCompletion`.
-pub fn register_applied(path: PathBuf, before_bytes: Vec<u8>, after_bytes: &[u8]) -> AppliedChange {
-    register_applied_group(vec![(path, before_bytes, sha256_hex(after_bytes))])
+pub(crate) fn register_applied(
+    state: &ToolkitState,
+    path: PathBuf,
+    before_bytes: Vec<u8>,
+    after_bytes: &[u8],
+) -> AppliedChange {
+    register_applied_group(state, vec![(path, before_bytes, sha256_hex(after_bytes))])
 }
 
 /// Register a group that has already been applied successfully. Every tuple is
 /// `(resolved_path, exact_before_bytes, exact_after_hash)` in request order.
-pub(crate) fn register_applied_group(members: Vec<(PathBuf, Vec<u8>, String)>) -> AppliedChange {
+pub(crate) fn register_applied_group(
+    state: &ToolkitState,
+    members: Vec<(PathBuf, Vec<u8>, String)>,
+) -> AppliedChange {
     let id = next_id();
     let entry = ChangeSet {
         members: members
@@ -118,10 +135,7 @@ pub(crate) fn register_applied_group(members: Vec<(PathBuf, Vec<u8>, String)>) -
             .collect(),
         state: ChangeSetState::AppliedAwaitingCompletion,
     };
-    store()
-        .lock()
-        .expect("changeset store not poisoned")
-        .insert(id.clone(), entry);
+    state.changesets().lock().insert(id.clone(), entry);
     AppliedChange {
         change_id: id,
         state: ChangeSetState::AppliedAwaitingCompletion,
@@ -156,8 +170,11 @@ pub struct AppliedMultiChange {
 /// state: an absent target is removed, and a present target is restored byte for
 /// byte. A rollback never overwrites a concurrent external write; such a race
 /// and every recovery I/O failure are reported as an error rather than hidden.
-pub fn apply_multi(changes: Vec<MultiFileChange>) -> Result<AppliedMultiChange, ToolError> {
-    let _mutation_guard = super::mutation_lock();
+pub fn apply_multi(
+    state: &ToolkitState,
+    changes: Vec<MultiFileChange>,
+) -> Result<AppliedMultiChange, ToolError> {
+    let _mutation_guard = state.mutation_lock();
     let mut prepared = Vec::with_capacity(changes.len());
     let mut unique_paths = std::collections::HashSet::with_capacity(changes.len());
 
@@ -338,25 +355,26 @@ fn apply_failure(
 
 /// Commit a change (finalize). The file is NOT re-read on commit — commit only
 /// records intent that the change is final. Returns the new state.
-pub fn commit(change_id: &str) -> Result<ChangeSetState, ToolError> {
-    commit_impl(None, change_id)
+pub fn commit(state: &ToolkitState, change_id: &str) -> Result<ChangeSetState, ToolError> {
+    commit_impl(state, None, change_id)
 }
 
 /// Commit a change after revalidating its registered target against the
 /// invoking context's filesystem capability. MCP callers should use this form;
-/// [`commit`] remains the unrestricted toolkit compatibility API.
+/// [`commit`] is the capability-free form for embedders that own the state.
 pub fn commit_with_context(
     ctx: &InvocationContext,
     change_id: &str,
 ) -> Result<ChangeSetState, ToolError> {
-    commit_impl(Some(ctx), change_id)
+    commit_impl(ctx.state(), Some(ctx), change_id)
 }
 
 fn commit_impl(
+    state: &ToolkitState,
     ctx: Option<&InvocationContext>,
     change_id: &str,
 ) -> Result<ChangeSetState, ToolError> {
-    let mut s = store().lock().expect("changeset store not poisoned");
+    let mut s = state.changesets().lock();
     let entry = s.get_mut(change_id).ok_or_else(|| missing(change_id))?;
     if let Some(ctx) = ctx {
         for member in &entry.members {
@@ -376,31 +394,32 @@ fn commit_impl(
 /// user's content is PRESERVED (no overwrite) and the state becomes
 /// `RollbackConflict` (plan §8.2/§8.4). Returns `Ok(state)` — a conflict is a
 /// reportable outcome, not a transport error.
-pub fn rollback(change_id: &str) -> Result<ChangeSetState, ToolError> {
-    rollback_impl(None, change_id)
+pub fn rollback(state: &ToolkitState, change_id: &str) -> Result<ChangeSetState, ToolError> {
+    rollback_impl(state, None, change_id)
 }
 
 /// Roll back a change after revalidating its registered target against the
 /// invoking context's filesystem capability. A rejected target is put back in
 /// the registry unchanged so an authorized caller can still commit or retry.
-/// [`rollback`] remains the unrestricted toolkit compatibility API.
+/// [`rollback`] is the capability-free form for embedders that own the state.
 pub fn rollback_with_context(
     ctx: &InvocationContext,
     change_id: &str,
 ) -> Result<ChangeSetState, ToolError> {
-    rollback_impl(Some(ctx), change_id)
+    rollback_impl(ctx.state(), Some(ctx), change_id)
 }
 
 fn rollback_impl(
+    state: &ToolkitState,
     ctx: Option<&InvocationContext>,
     change_id: &str,
 ) -> Result<ChangeSetState, ToolError> {
-    let _mutation_guard = super::mutation_lock();
+    let _mutation_guard = state.mutation_lock();
     // Validate and take the entry under the same lock, then do rollback I/O
     // outside it. A capability rejection therefore leaves the registry
     // completely unchanged, without a transient not-found window.
     let mut entry = {
-        let mut s = store().lock().expect("changeset store not poisoned");
+        let mut s = state.changesets().lock();
         if let Some(ctx) = ctx {
             let entry = s.get(change_id).ok_or_else(|| missing(change_id))?;
             for member in &entry.members {
@@ -414,9 +433,9 @@ fn rollback_impl(
     };
     let retrying_recovery = entry.state == ChangeSetState::RecoveryFailed;
     if entry.state != ChangeSetState::AppliedAwaitingCompletion && !retrying_recovery {
-        let state = entry.state.clone();
-        reinsert(change_id, entry);
-        return Err(state_error(change_id, state.as_str(), "rollback"));
+        let current = entry.state.clone();
+        reinsert(state, change_id, entry);
+        return Err(state_error(change_id, current.as_str(), "rollback"));
     }
 
     // Initial rollback requires every target to still equal its after hash.
@@ -428,12 +447,12 @@ fn rollback_impl(
             Ok(current) => current,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 entry.state = ChangeSetState::RollbackConflict;
-                reinsert(change_id, entry);
+                reinsert(state, change_id, entry);
                 return Ok(ChangeSetState::RollbackConflict);
             }
             Err(error) => {
                 let path = member.path.to_string_lossy().into_owned();
-                reinsert(change_id, entry);
+                reinsert(state, change_id, entry);
                 return Err(ToolError::new(
                     ToolErrorCode::IoError,
                     "fs.changeset",
@@ -451,7 +470,7 @@ fn rollback_impl(
             // This member was already restored by the previous attempt.
         } else {
             entry.state = ChangeSetState::RollbackConflict;
-            reinsert(change_id, entry);
+            reinsert(state, change_id, entry);
             return Ok(ChangeSetState::RollbackConflict);
         }
     }
@@ -463,7 +482,7 @@ fn rollback_impl(
             if entry.members.len() == 1 {
                 // Preserve the established single-file contract: an I/O
                 // restore failure remains pending and returns io_error.
-                reinsert(change_id, entry);
+                reinsert(state, change_id, entry);
                 return Err(ToolError::new(
                     ToolErrorCode::IoError,
                     "fs.changeset",
@@ -476,7 +495,7 @@ fn rollback_impl(
 
             entry.state = ChangeSetState::RecoveryFailed;
             let paths = changeset_path_states(&entry);
-            reinsert(change_id, entry);
+            reinsert(state, change_id, entry);
             return Err(ToolError::new(
                 ToolErrorCode::RecoveryFailed,
                 "fs.changeset",
@@ -492,14 +511,14 @@ fn rollback_impl(
     }
 
     entry.state = ChangeSetState::RolledBack;
-    reinsert(change_id, entry);
+    reinsert(state, change_id, entry);
     Ok(ChangeSetState::RolledBack)
 }
 
-fn reinsert(change_id: &str, entry: ChangeSet) {
-    store()
+fn reinsert(state: &ToolkitState, change_id: &str, entry: ChangeSet) {
+    state
+        .changesets()
         .lock()
-        .expect("changeset store not poisoned")
         .insert(change_id.to_string(), entry);
 }
 
@@ -554,10 +573,10 @@ fn validate_registered_target(
 }
 
 /// Look up a change's current state (for result reporting) without mutating it.
-pub fn state_of(change_id: &str) -> Option<ChangeSetState> {
-    store()
+pub fn state_of(state: &ToolkitState, change_id: &str) -> Option<ChangeSetState> {
+    state
+        .changesets()
         .lock()
-        .expect("changeset store not poisoned")
         .get(change_id)
         .map(|e| e.state.clone())
 }

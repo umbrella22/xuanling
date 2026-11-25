@@ -9,8 +9,11 @@ use xuanling_toolkit::system::system_info;
 use xuanling_toolkit::{InvocationContext, NoCancellation, PathContext};
 
 fn ctx() -> InvocationContext {
-    InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
-        .with_cancellation(Arc::new(NoCancellation))
+    InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(NoCancellation))
 }
 
 #[test]

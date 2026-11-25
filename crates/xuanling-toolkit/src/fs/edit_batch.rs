@@ -113,7 +113,7 @@ pub fn fs_edit_batch(
     validate_request(req)?;
     check_cancelled(ctx)?;
 
-    let _mutation_guard = (!req.dry_run).then(super::mutation_lock);
+    let _mutation_guard = (!req.dry_run).then(|| ctx.state().mutation_lock());
     let access = if req.dry_run {
         PathAccess::Read
     } else {
@@ -267,7 +267,7 @@ pub fn fs_edit_batch(
                 )
             })
             .collect();
-        let applied = super::change::register_applied_group(members);
+        let applied = super::change::register_applied_group(ctx.state(), members);
         (
             Some(applied.change_id),
             Some(applied.state.as_str().to_string()),

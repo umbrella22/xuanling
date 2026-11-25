@@ -10,7 +10,10 @@ use xuanling_toolkit::path::{PathRelativeRequest, PathResolveRequest, relative, 
 use xuanling_toolkit::{InvocationContext, PathContext};
 
 fn ctx() -> InvocationContext {
-    InvocationContext::new(PathContext::new(PathBuf::from("/srv/app")))
+    InvocationContext::new(
+        PathContext::new(PathBuf::from("/srv/app")),
+        crate::support::state(),
+    )
 }
 
 #[test]
@@ -122,7 +125,10 @@ fn windows_drive_and_unc_fixtures_round_trip_on_windows() {
     // path round-trips (the platform-relevant analog), and the Windows path
     // forms are skipped with a clear reason. On Windows we assert the drive
     // and UNC forms pass through unchanged.
-    let ctx = InvocationContext::new(PathContext::new(PathBuf::from("C:\\")));
+    let ctx = InvocationContext::new(
+        PathContext::new(PathBuf::from("C:\\")),
+        crate::support::state(),
+    );
 
     if cfg!(target_os = "windows") {
         // Drive absolute round-trip.

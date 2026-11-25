@@ -167,8 +167,11 @@ async fn main() -> anyhow::Result<()> {
         Some(base) => xuanling_toolkit::path::PathContext::new(base),
         None => xuanling_toolkit::path::PathContext::default(),
     };
+    let toolkit_config = xuanling_mcp::toolkit_config_from_env()
+        .map_err(|error| anyhow::anyhow!("invalid toolkit configuration: {error}"))?;
+    let toolkit = xuanling_toolkit::ToolkitState::new(toolkit_config);
     if filesystem_scope.is_contained() {
-        xuanling_toolkit::InvocationContext::new(path_context.clone())
+        xuanling_toolkit::InvocationContext::new(path_context.clone(), toolkit.clone())
             .with_filesystem_scope(filesystem_scope.clone())
             .resolve_path(
                 &PathBuf::from("."),
@@ -190,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         default_namespace,
         tool_profiles,
     )
+    .with_toolkit_state(toolkit)
     .with_compat_lenient_object_params(cli.compat_lenient_object_params);
 
     let service = server.serve(rmcp::transport::stdio()).await?;

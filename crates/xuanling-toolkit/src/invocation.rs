@@ -1,7 +1,9 @@
 //! Invocation context shared by every toolkit operation (plan §4.3).
 //!
 //! The toolkit has no global state; per-call inputs travel in an
-//! [`InvocationContext`]. The most important field is the [`Cancellation`]
+//! [`InvocationContext`], and cross-call state (locks, ChangeSets, sessions,
+//! list snapshots, artifact store) lives in the caller-owned
+//! [`crate::ToolkitState`] every context carries. The most important field is the [`Cancellation`]
 //! handle: the MCP server maps client `notifications/cancelled` onto it, and
 //! long-running filesystem/process/database operations must observe it at
 //! iteration boundaries (plan §4.3, §13).
@@ -19,6 +21,7 @@ use std::time::Duration;
 use crate::capability::{FilesystemScope, PathAccess};
 use crate::error::ToolError;
 use crate::path::PathContext;
+use crate::state::ToolkitState;
 
 /// Observable cancellation for one toolkit invocation.
 ///
@@ -84,6 +87,7 @@ pub struct InvocationContext {
     cancellation: Arc<dyn Cancellation>,
     pub path_context: PathContext,
     filesystem_scope: FilesystemScope,
+    state: ToolkitState,
     /// Optional convenience default namespace for memory operations. A request
     /// may always override it; it is never a security boundary.
     pub default_namespace: Option<String>,
@@ -93,11 +97,15 @@ pub struct InvocationContext {
 pub type CancelFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl InvocationContext {
-    pub fn new(path_context: PathContext) -> Self {
+    /// A context bound to `state`. ChangeSet ids, session ids and list
+    /// cursors issued through this context are only resolvable through
+    /// contexts sharing the same state.
+    pub fn new(path_context: PathContext, state: ToolkitState) -> Self {
         Self {
             cancellation: Arc::new(NoCancellation),
             path_context,
             filesystem_scope: FilesystemScope::Unrestricted,
+            state,
             default_namespace: None,
         }
     }
@@ -119,6 +127,11 @@ impl InvocationContext {
 
     pub fn filesystem_scope(&self) -> &FilesystemScope {
         &self.filesystem_scope
+    }
+
+    /// The caller-owned toolkit state this invocation operates on.
+    pub fn state(&self) -> &ToolkitState {
+        &self.state
     }
 
     pub fn resolve_path(

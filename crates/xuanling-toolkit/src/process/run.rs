@@ -17,7 +17,7 @@ use crate::PathAccess;
 use crate::error::{ToolError, ToolErrorCode};
 use crate::invocation::InvocationContext;
 use crate::process::ProcessStreamMode;
-use crate::process::artifact::{ArtifactRef, ArtifactWriter};
+use crate::process::artifact::{ArtifactRef, ArtifactStoreConfig, ArtifactWriter};
 use crate::process::tree::{self, AbortOnDrop, ProcessTree, ProcessTreeGuard};
 
 /// `process_run` request (plan §7.3). NO shell-string field, NO server timeout.
@@ -341,6 +341,7 @@ pub async fn process_run(
         "stdout",
         req.preview_max_bytes,
         invocation_owner.clone(),
+        ctx.state().artifact_config().clone(),
     ));
     let stderr_task = AbortOnDrop::spawn(drain_stream(
         stderr_child,
@@ -348,6 +349,7 @@ pub async fn process_run(
         "stderr",
         req.preview_max_bytes,
         invocation_owner,
+        ctx.state().artifact_config().clone(),
     ));
 
     // Run the stdin write as its OWN task so a child that never reads its
@@ -544,11 +546,12 @@ pub(super) async fn drain_stream(
     label: &str,
     budget: Option<u64>,
     owner: String,
+    artifacts: ArtifactStoreConfig,
 ) -> Result<StreamCapture, ToolError> {
     match mode {
         ProcessStreamMode::Inline => {
             if let Some(n) = budget {
-                drain_stream_bounded(stream, n, label, &owner)
+                drain_stream_bounded(stream, n, label, &owner, &artifacts)
                     .await
                     .map(|capture| StreamCapture::Bounded(Box::new(capture)))
             } else {
@@ -607,6 +610,7 @@ async fn drain_stream_bounded(
     budget: u64,
     label: &str,
     owner: &str,
+    artifacts: &ArtifactStoreConfig,
 ) -> Result<BoundedCapture, ToolError> {
     use tokio::io::AsyncReadExt;
     let kind = format!("process_{label}");
@@ -643,7 +647,7 @@ async fn drain_stream_bounded(
             // byte-prefix of the complete raw bytes.
             let room = budget.saturating_sub(have) as usize;
             preview.extend_from_slice(&chunk[..room]);
-            let mut w = ArtifactWriter::create(&kind, owner)?;
+            let mut w = ArtifactWriter::create(artifacts, &kind, owner)?;
             w.write_chunk(&preview)?;
             w.write_chunk(&chunk[room..])?;
             writer = Some(w);
@@ -1123,6 +1127,7 @@ pub async fn process_pipeline(
         "pipeline.stdout",
         req.preview_max_bytes,
         invocation_owner.clone(),
+        ctx.state().artifact_config().clone(),
     ));
     // Drain and retain every stage's stderr independently. Closing an
     // intermediate reader changes producer behavior (SIGPIPE / broken pipe),
@@ -1139,6 +1144,7 @@ pub async fn process_pipeline(
             },
             req.preview_max_bytes,
             invocation_owner.clone(),
+            ctx.state().artifact_config().clone(),
         )));
     }
 

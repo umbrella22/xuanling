@@ -22,7 +22,6 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use xuanling_memory as tk_memory;
-use xuanling_toolkit::FilesystemScope;
 use xuanling_toolkit::PathContext;
 use xuanling_toolkit::fs::{
     self as tk_fs, FsCopyRequest, FsCopyResult, FsEditBatchEdit, FsEditBatchFile,
@@ -47,6 +46,7 @@ use xuanling_toolkit::process::{
     SessionExecRequest, SessionOpenRequest, SessionOpenResult,
 };
 use xuanling_toolkit::system::{self as tk_system, SystemInfoRequest, SystemInfoResult};
+use xuanling_toolkit::{FilesystemScope, ToolkitState};
 
 /// Process-lifetime tool catalog. Schema generation is relatively expensive,
 /// while these definitions are immutable, so materialize them exactly once.
@@ -1142,21 +1142,33 @@ fn parse_timeout_hint(
 /// The cancellation token on `rmcp_ctx.ct` is threaded into the toolkit
 /// `InvocationContext` so long-running tools (`process_run`, `project_run`,
 /// recursive fs traversals) observe MCP `notifications/cancelled`.
+/// Server-level settings every invocation inherits.
+pub(crate) struct CallScope<'a> {
+    pub path_context: &'a PathContext,
+    pub filesystem_scope: &'a FilesystemScope,
+    pub toolkit: &'a ToolkitState,
+    pub default_namespace: Option<&'a str>,
+}
+
 pub(crate) async fn dispatch(
     name: &str,
     arguments: &Value,
     rmcp_ctx: &RequestContext<RoleServer>,
     memory: &MemoryHandle,
-    path_context: &PathContext,
-    filesystem_scope: &FilesystemScope,
-    default_namespace: Option<&str>,
+    scope: CallScope<'_>,
 ) -> Result<CallToolResult, McpError> {
+    let CallScope {
+        path_context,
+        filesystem_scope,
+        toolkit,
+        default_namespace,
+    } = scope;
     let timeout_hint_ms = match parse_timeout_hint(name, arguments) {
         Ok(value) => value,
         Err(error) => return run::<Value>(Err(error)),
     };
     let cancellation = DispatchCancellation::new(rmcp_ctx.ct.clone(), timeout_hint_ms);
-    let mut tk_ctx = InvocationContext::new(path_context.clone())
+    let mut tk_ctx = InvocationContext::new(path_context.clone(), toolkit.clone())
         .with_cancellation(cancellation.handle())
         .with_filesystem_scope(filesystem_scope.clone());
     if let Some(ns) = default_namespace {
@@ -1225,24 +1237,29 @@ pub(crate) async fn dispatch(
         "artifact_read" => {
             let call = decode::<ArtifactReadCall>(arguments)?;
             let length = output_mode.cap_optional_window(call.length);
-            run(tk_process::artifact_read(&ArtifactReadRequest {
-                id: call.id,
-                read_capability: call.read_capability,
-                offset: call.offset,
-                length,
-            }))
+            run(tk_process::artifact_read(
+                toolkit,
+                &ArtifactReadRequest {
+                    id: call.id,
+                    read_capability: call.read_capability,
+                    offset: call.offset,
+                    length,
+                },
+            ))
         }
         "artifact_cleanup_preview" => {
             let _: ArtifactCleanupCall = decode(arguments)?;
-            run(tk_process::artifact_cleanup(&ArtifactCleanupRequest {
-                dry_run: true,
-            }))
+            run(tk_process::artifact_cleanup(
+                toolkit,
+                &ArtifactCleanupRequest { dry_run: true },
+            ))
         }
         "artifact_cleanup" => {
             let _: ArtifactCleanupCall = decode(arguments)?;
-            run(tk_process::artifact_cleanup(&ArtifactCleanupRequest {
-                dry_run: false,
-            }))
+            run(tk_process::artifact_cleanup(
+                toolkit,
+                &ArtifactCleanupRequest { dry_run: false },
+            ))
         }
         "fs_read_bytes" => {
             let call = decode::<FsReadBytesCall>(arguments)?;

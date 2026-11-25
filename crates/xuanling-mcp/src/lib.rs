@@ -20,4 +20,4 @@ pub mod server;
 
 pub use assist::AssistServer;
 pub use profile::{ToolProfile, ToolProfileSelection};
-pub use server::XuanlingServer;
+pub use server::{XuanlingServer, default_artifact_root, toolkit_config_from_env};

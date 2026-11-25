@@ -37,7 +37,10 @@ struct StrictRequest(ProcessRunRequest);
 async fn minimal_environment_spawn_failure_has_non_secret_remediation() {
     let secret = "xuanling-secret-must-not-appear";
     let error = process_run(
-        &InvocationContext::new(PathContext::new(PathBuf::from("."))),
+        &InvocationContext::new(
+            PathContext::new(PathBuf::from(".")),
+            crate::support::state(),
+        ),
         &ProcessRunRequest {
             program: "xuanling-program-that-does-not-exist-3f62d2f9".to_string(),
             args: vec![],

@@ -9,7 +9,10 @@ use xuanling_toolkit::invocation::ManualCancellation;
 use xuanling_toolkit::{PathContext, ToolErrorCode};
 
 fn context() -> xuanling_toolkit::InvocationContext {
-    xuanling_toolkit::InvocationContext::new(PathContext::new(PathBuf::from(".")))
+    xuanling_toolkit::InvocationContext::new(
+        PathContext::new(PathBuf::from(".")),
+        crate::support::state(),
+    )
 }
 
 #[test]
@@ -338,7 +341,7 @@ fn grouped_changeset_rolls_back_all_files_after_full_preflight() {
     );
 
     assert_eq!(
-        fs::changeset_rollback(&change_id).expect("group rollback"),
+        fs::changeset_rollback(&crate::support::state(), &change_id).expect("group rollback"),
         fs::ChangeSetState::RolledBack
     );
     assert_eq!(std::fs::read_to_string(first).unwrap(), "first before");
@@ -364,7 +367,7 @@ fn grouped_changeset_formatter_conflict_restores_nothing() {
     std::fs::write(&second, "formatter output").unwrap();
 
     assert_eq!(
-        fs::changeset_rollback(&change_id).expect("conflict is a state"),
+        fs::changeset_rollback(&crate::support::state(), &change_id).expect("conflict is a state"),
         fs::ChangeSetState::RollbackConflict
     );
     assert_eq!(std::fs::read_to_string(first).unwrap(), "first after");
@@ -397,21 +400,24 @@ fn grouped_changeset_partial_restore_is_retryable_and_not_committable() {
 
     let original_mode = std::fs::metadata(&first_dir).unwrap().permissions().mode();
     std::fs::set_permissions(&first_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = fs::changeset_rollback(&change_id).expect_err("first directory is readonly");
+    let failed = fs::changeset_rollback(&crate::support::state(), &change_id)
+        .expect_err("first directory is readonly");
     std::fs::set_permissions(&first_dir, std::fs::Permissions::from_mode(original_mode)).unwrap();
 
     assert_eq!(failed.code, ToolErrorCode::RecoveryFailed);
     assert_eq!(
-        fs::change::state_of(&change_id),
+        fs::change::state_of(&crate::support::state(), &change_id),
         Some(fs::ChangeSetState::RecoveryFailed)
     );
     assert_eq!(std::fs::read_to_string(&first).unwrap(), "first after");
     assert_eq!(std::fs::read_to_string(&second).unwrap(), "second before");
-    let commit = fs::changeset_commit(&change_id).expect_err("mixed state cannot commit");
+    let commit = fs::changeset_commit(&crate::support::state(), &change_id)
+        .expect_err("mixed state cannot commit");
     assert_eq!(commit.details["state"], "recovery_failed");
 
     assert_eq!(
-        fs::changeset_rollback(&change_id).expect("retry completes recovery"),
+        fs::changeset_rollback(&crate::support::state(), &change_id)
+            .expect("retry completes recovery"),
         fs::ChangeSetState::RolledBack
     );
     assert_eq!(std::fs::read_to_string(first).unwrap(), "first before");

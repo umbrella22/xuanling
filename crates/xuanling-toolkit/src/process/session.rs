@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use schemars::JsonSchema;
@@ -27,6 +27,7 @@ use crate::process::run::{
     StreamCapture, build_env, contained_default_cwd, drain_stream, resolve_stream_mode,
 };
 use crate::process::tree::{self, AbortOnDrop, ProcessTree, ProcessTreeGuard};
+use crate::state::ToolkitState;
 
 /// Open a session bound to a cwd/env (plan §9.2).
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -103,6 +104,7 @@ struct Session {
 /// cloneable handle for `session_close`; this guard owns fallback termination
 /// and unregisters that handle if the `session_exec` future is dropped.
 struct SessionProcessTreeGuard {
+    state: ToolkitState,
     session_id: String,
     process_tree_key: u64,
     cleanup: ProcessTreeGuard,
@@ -110,8 +112,9 @@ struct SessionProcessTreeGuard {
 }
 
 impl SessionProcessTreeGuard {
-    fn new(session_id: String, process_tree: ProcessTree) -> Self {
+    fn new(state: ToolkitState, session_id: String, process_tree: ProcessTree) -> Self {
         Self {
+            state,
             session_id,
             process_tree_key: process_tree.key(),
             cleanup: ProcessTreeGuard::new(process_tree),
@@ -130,7 +133,7 @@ impl SessionProcessTreeGuard {
 
     fn unregister(&mut self) {
         if self.registered {
-            unregister_process_tree(&self.session_id, self.process_tree_key);
+            unregister_process_tree(&self.state, &self.session_id, self.process_tree_key);
             self.registered = false;
         }
     }
@@ -148,9 +151,17 @@ impl Drop for SessionProcessTreeGuard {
     }
 }
 
-fn store() -> &'static Mutex<HashMap<String, Session>> {
-    static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(HashMap::new()))
+/// Session registry owned by one [`ToolkitState`]. Session ids issued through
+/// one state are not resolvable through another.
+#[derive(Default)]
+pub(crate) struct SessionStore {
+    entries: Mutex<HashMap<String, Session>>,
+}
+
+impl SessionStore {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Session>> {
+        self.entries.lock().expect("session store not poisoned")
+    }
 }
 
 fn next_id() -> String {
@@ -177,7 +188,7 @@ pub fn session_open(
         None => contained_default_cwd(ctx, "process.session.open")?
             .map(|path| path.to_string_lossy().into_owned()),
     };
-    store().lock().expect("session store not poisoned").insert(
+    ctx.state().sessions().lock().insert(
         id.clone(),
         Session {
             cwd,
@@ -204,7 +215,7 @@ pub async fn session_exec(
         ));
     }
     let (stored_cwd, base_env, inherit_env) = {
-        let mut s = store().lock().expect("session store not poisoned");
+        let mut s = ctx.state().sessions().lock();
         let sess = s
             .get_mut(&req.session_id)
             .ok_or_else(|| not_found(&req.session_id))?;
@@ -272,7 +283,7 @@ pub async fn session_exec(
     // session_close linearizable with respect to new execs: close either sees
     // the registered tree or the exec observes `closing` before spawning.
     let spawned = {
-        let mut sessions = store().lock().expect("session store not poisoned");
+        let mut sessions = ctx.state().sessions().lock();
         let Some(session) = sessions
             .get_mut(&req.session_id)
             .filter(|session| !session.closing)
@@ -299,7 +310,8 @@ pub async fn session_exec(
             return Err(io_err(error, "process.session.containment"));
         }
     };
-    let mut process_tree_guard = SessionProcessTreeGuard::new(req.session_id.clone(), process_tree);
+    let mut process_tree_guard =
+        SessionProcessTreeGuard::new(ctx.state().clone(), req.session_id.clone(), process_tree);
 
     // Use the same drain/tee implementation as process_run so session output
     // has identical byte-budget, raw artifact and lossy-preview semantics.
@@ -312,6 +324,7 @@ pub async fn session_exec(
         "session.stdout",
         req.preview_max_bytes,
         invocation_owner.clone(),
+        ctx.state().artifact_config().clone(),
     ));
     let stderr_task = AbortOnDrop::spawn(drain_stream(
         stderr_child,
@@ -319,6 +332,7 @@ pub async fn session_exec(
         "session.stderr",
         req.preview_max_bytes,
         invocation_owner,
+        ctx.state().artifact_config().clone(),
     ));
 
     let stdin_task = if let Some(input) = req.stdin.clone()
@@ -440,8 +454,8 @@ async fn abort_session_tasks(
     let _ = stderr_task.join().await;
 }
 
-fn unregister_process_tree(session_id: &str, process_tree_key: u64) {
-    let mut sessions = store().lock().expect("session store not poisoned");
+fn unregister_process_tree(state: &ToolkitState, session_id: &str, process_tree_key: u64) {
+    let mut sessions = state.sessions().lock();
     if let Some(session) = sessions.get_mut(session_id) {
         session
             .process_trees
@@ -450,11 +464,11 @@ fn unregister_process_tree(session_id: &str, process_tree_key: u64) {
 }
 
 pub fn session_close(
-    _ctx: &InvocationContext,
+    ctx: &InvocationContext,
     req: &SessionCloseRequest,
 ) -> Result<SessionCloseResult, ToolError> {
     let process_trees = {
-        let mut sessions = store().lock().expect("session store not poisoned");
+        let mut sessions = ctx.state().sessions().lock();
         let session = sessions
             .get_mut(&req.session_id)
             .ok_or_else(|| not_found(&req.session_id))?;
@@ -475,7 +489,7 @@ pub fn session_close(
         }
     }
     {
-        let mut sessions = store().lock().expect("session store not poisoned");
+        let mut sessions = ctx.state().sessions().lock();
         if let Some(session) = sessions.get_mut(&req.session_id) {
             session
                 .process_trees
@@ -491,10 +505,7 @@ pub fn session_close(
             })),
         );
     }
-    store()
-        .lock()
-        .expect("session store not poisoned")
-        .remove(&req.session_id);
+    ctx.state().sessions().lock().remove(&req.session_id);
     Ok(SessionCloseResult {
         terminated_process_trees: terminated,
     })

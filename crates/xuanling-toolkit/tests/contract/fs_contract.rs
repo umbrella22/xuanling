@@ -10,7 +10,10 @@ use xuanling_toolkit::fs::{FsReadTextRequest, FsSearchRequest};
 use xuanling_toolkit::{InvocationContext, PathContext, fs};
 
 fn ctx() -> InvocationContext {
-    InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
+    InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
 }
 
 #[test]

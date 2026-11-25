@@ -10,7 +10,10 @@ use xuanling_toolkit::process::{
 use xuanling_toolkit::{InvocationContext, PathContext, ToolErrorCode};
 
 fn ctx() -> InvocationContext {
-    InvocationContext::new(PathContext::new(PathBuf::from(".")))
+    InvocationContext::new(
+        PathContext::new(PathBuf::from(".")),
+        crate::support::state(),
+    )
 }
 
 fn write_node_manifest(path: &std::path::Path, scripts: serde_json::Value) {
@@ -656,7 +659,10 @@ fn project_command_resolves_relative_path_against_base_dir() {
         .to_string_lossy()
         .into_owned();
     // base_dir = parent; project_path = relative basename.
-    let ctx = InvocationContext::new(PathContext::new(parent.to_path_buf()));
+    let ctx = InvocationContext::new(
+        PathContext::new(parent.to_path_buf()),
+        crate::support::state(),
+    );
     let res = project_command(
         &ctx,
         &ProjectCommandRequest {

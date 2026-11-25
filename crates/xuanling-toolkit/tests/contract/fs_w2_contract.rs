@@ -20,7 +20,10 @@ use xuanling_toolkit::invocation::{Cancellation, InvocationContext, ManualCancel
 use xuanling_toolkit::{PathContext, ToolErrorCode};
 
 fn ctx(base: &str) -> InvocationContext {
-    InvocationContext::new(PathContext::new(PathBuf::from(base)))
+    InvocationContext::new(
+        PathContext::new(PathBuf::from(base)),
+        crate::support::state(),
+    )
 }
 
 fn strip_numbered_projection(display: &str) -> String {
@@ -352,8 +355,11 @@ fn edit_diff_projection_defaults_to_present() {
 }
 
 fn ctx_cancel(base: &str, cancel: ManualCancellation) -> InvocationContext {
-    InvocationContext::new(PathContext::new(PathBuf::from(base)))
-        .with_cancellation(Arc::new(cancel))
+    InvocationContext::new(
+        PathContext::new(PathBuf::from(base)),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(cancel))
 }
 
 #[test]
@@ -615,10 +621,13 @@ fn byte_bounded_search_stops_after_one_lookahead_match() {
     // The walker checks cancellation for the root and both files. Permit those
     // checks plus the first file scan, then cancel if search reaches b.txt.
     let checks_before_second_file_scan = 1 + 2 + 1;
-    let bounded_ctx = InvocationContext::new(PathContext::new(dir.path().to_path_buf()))
-        .with_cancellation(Arc::new(CancelAfterChecks::new(
-            checks_before_second_file_scan,
-        )));
+    let bounded_ctx = InvocationContext::new(
+        PathContext::new(dir.path().to_path_buf()),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(CancelAfterChecks::new(
+        checks_before_second_file_scan,
+    )));
 
     let result = fs::search(
         &bounded_ctx,
@@ -639,10 +648,13 @@ fn byte_bounded_search_stops_after_one_lookahead_match() {
     assert!(result.has_more);
     assert!(result.next_cursor.is_some());
 
-    let control_ctx = InvocationContext::new(PathContext::new(dir.path().to_path_buf()))
-        .with_cancellation(Arc::new(CancelAfterChecks::new(
-            checks_before_second_file_scan,
-        )));
+    let control_ctx = InvocationContext::new(
+        PathContext::new(dir.path().to_path_buf()),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(CancelAfterChecks::new(
+        checks_before_second_file_scan,
+    )));
     let error = fs::search(
         &control_ctx,
         &FsSearchRequest {
@@ -2078,7 +2090,7 @@ fn multi_file_changeset_is_all_or_rollback_per_contract() {
             expected_preimage_sha256: None,
         },
     ];
-    let res = xuanling_toolkit::fs::changeset_apply_multi(changes);
+    let res = xuanling_toolkit::fs::changeset_apply_multi(&crate::support::state(), changes);
     assert!(
         res.is_err(),
         "multi-file apply with a failing file must error"
@@ -2101,18 +2113,21 @@ fn multi_file_changeset_is_all_or_rollback_per_contract() {
     // Sanity: a fully-valid multi-apply succeeds and writes all files.
     let c = dir.join("c.txt");
     std::fs::write(&c, b"C-before").unwrap();
-    let ok = xuanling_toolkit::fs::changeset_apply_multi(vec![
-        xuanling_toolkit::fs::MultiFileChange {
-            path: a.clone(),
-            after_bytes: b"A-after2".to_vec(),
-            expected_preimage_sha256: None,
-        },
-        xuanling_toolkit::fs::MultiFileChange {
-            path: c.clone(),
-            after_bytes: b"C-after".to_vec(),
-            expected_preimage_sha256: None,
-        },
-    ])
+    let ok = xuanling_toolkit::fs::changeset_apply_multi(
+        &crate::support::state(),
+        vec![
+            xuanling_toolkit::fs::MultiFileChange {
+                path: a.clone(),
+                after_bytes: b"A-after2".to_vec(),
+                expected_preimage_sha256: None,
+            },
+            xuanling_toolkit::fs::MultiFileChange {
+                path: c.clone(),
+                after_bytes: b"C-after".to_vec(),
+                expected_preimage_sha256: None,
+            },
+        ],
+    )
     .expect("all-valid multi-apply succeeds");
     assert_eq!(ok.applied_paths.len(), 2);
     assert_eq!(std::fs::read(&a).unwrap(), b"A-after2");
@@ -2129,18 +2144,21 @@ fn multi_file_changeset_is_all_or_rollback_per_contract() {
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     };
-    let mismatch = xuanling_toolkit::fs::changeset_apply_multi(vec![
-        xuanling_toolkit::fs::MultiFileChange {
-            path: a.clone(),
-            after_bytes: b"A-applied".to_vec(),
-            expected_preimage_sha256: Some(sha_a),
-        },
-        xuanling_toolkit::fs::MultiFileChange {
-            path: c.clone(),
-            after_bytes: b"C-new".to_vec(),
-            expected_preimage_sha256: Some("deadbeef".to_string()), // mismatch
-        },
-    ]);
+    let mismatch = xuanling_toolkit::fs::changeset_apply_multi(
+        &crate::support::state(),
+        vec![
+            xuanling_toolkit::fs::MultiFileChange {
+                path: a.clone(),
+                after_bytes: b"A-applied".to_vec(),
+                expected_preimage_sha256: Some(sha_a),
+            },
+            xuanling_toolkit::fs::MultiFileChange {
+                path: c.clone(),
+                after_bytes: b"C-new".to_vec(),
+                expected_preimage_sha256: Some("deadbeef".to_string()), // mismatch
+            },
+        ],
+    );
     assert!(mismatch.is_err(), "preimage mismatch must fail the apply");
     assert_eq!(
         std::fs::read(&a).unwrap(),
@@ -2160,18 +2178,21 @@ fn multi_file_rollback_restores_absent_targets_as_absent() {
     let created_then_rolled_back = dir.path().join("created.txt");
     let failing = dir.path().join("missing-parent").join("failing.txt");
 
-    let error = xuanling_toolkit::fs::changeset_apply_multi(vec![
-        xuanling_toolkit::fs::MultiFileChange {
-            path: created_then_rolled_back.clone(),
-            after_bytes: b"new file".to_vec(),
-            expected_preimage_sha256: None,
-        },
-        xuanling_toolkit::fs::MultiFileChange {
-            path: failing,
-            after_bytes: b"cannot write".to_vec(),
-            expected_preimage_sha256: None,
-        },
-    ])
+    let error = xuanling_toolkit::fs::changeset_apply_multi(
+        &crate::support::state(),
+        vec![
+            xuanling_toolkit::fs::MultiFileChange {
+                path: created_then_rolled_back.clone(),
+                after_bytes: b"new file".to_vec(),
+                expected_preimage_sha256: None,
+            },
+            xuanling_toolkit::fs::MultiFileChange {
+                path: failing,
+                after_bytes: b"cannot write".to_vec(),
+                expected_preimage_sha256: None,
+            },
+        ],
+    )
     .expect_err("second write must fail");
 
     assert_eq!(error.code, ToolErrorCode::IoError);
@@ -2208,10 +2229,11 @@ fn rollback_terminal_states_reject_a_second_rollback() {
     .expect("reversible edit");
     let restored_id = applied.change_id.expect("change id");
     assert_eq!(
-        fs::changeset_rollback(&restored_id).expect("first rollback"),
+        fs::changeset_rollback(&crate::support::state(), &restored_id).expect("first rollback"),
         fs::ChangeSetState::RolledBack
     );
-    let second = fs::changeset_rollback(&restored_id).expect_err("rolled_back is terminal");
+    let second = fs::changeset_rollback(&crate::support::state(), &restored_id)
+        .expect_err("rolled_back is terminal");
     assert_eq!(second.code, ToolErrorCode::Conflict);
     assert_eq!(
         second.details["reason"],
@@ -2239,10 +2261,11 @@ fn rollback_terminal_states_reject_a_second_rollback() {
     let conflicted_id = applied.change_id.expect("change id");
     std::fs::write(&conflicted, "user edit").unwrap();
     assert_eq!(
-        fs::changeset_rollback(&conflicted_id).expect("first rollback"),
+        fs::changeset_rollback(&crate::support::state(), &conflicted_id).expect("first rollback"),
         fs::ChangeSetState::RollbackConflict
     );
-    let second = fs::changeset_rollback(&conflicted_id).expect_err("rollback_conflict is terminal");
+    let second = fs::changeset_rollback(&crate::support::state(), &conflicted_id)
+        .expect_err("rollback_conflict is terminal");
     assert_eq!(second.code, ToolErrorCode::Conflict);
     assert_eq!(
         second.details["reason"],
@@ -2282,7 +2305,8 @@ fn rollback_restore_io_failure_keeps_change_retryable() {
 
     let original_mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = fs::changeset_rollback(&change_id).expect_err("readonly parent blocks temp file");
+    let failed = fs::changeset_rollback(&crate::support::state(), &change_id)
+        .expect_err("readonly parent blocks temp file");
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(original_mode)).unwrap();
     assert_eq!(failed.code, ToolErrorCode::IoError);
     assert_eq!(
@@ -2292,7 +2316,8 @@ fn rollback_restore_io_failure_keeps_change_retryable() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
 
     assert_eq!(
-        fs::changeset_rollback(&change_id).expect("retry after restoring permissions"),
+        fs::changeset_rollback(&crate::support::state(), &change_id)
+            .expect("retry after restoring permissions"),
         fs::ChangeSetState::RolledBack
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), "before");

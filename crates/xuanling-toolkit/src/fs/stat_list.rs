@@ -5,7 +5,7 @@ use std::path::Path;
 #[cfg(not(unix))]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use schemars::JsonSchema;
@@ -190,27 +190,27 @@ struct ListSnapshot {
     created_at: Instant,
 }
 
-/// Default snapshot TTL (5 min). Overridable for tests via the
-/// `XUANLING_LIST_SNAPSHOT_TTL_MS` env var (read on each call so a subprocess
-/// inherits the test's value).
-const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(300);
-/// Process-wide cap on live snapshots; inserting beyond this evicts the oldest.
+/// Per-state cap on live snapshots; inserting beyond this evicts the oldest.
 const MAX_SNAPSHOTS: usize = 256;
 
-fn snapshot_ttl() -> Duration {
-    if let Some(v) = std::env::var("XUANLING_LIST_SNAPSHOT_TTL_MS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-    {
-        Duration::from_millis(v)
-    } else {
-        DEFAULT_SNAPSHOT_TTL
-    }
+/// `fs_list` snapshot store owned by one [`crate::ToolkitState`]. The TTL is
+/// fixed at construction ([`crate::ToolkitConfig::list_snapshot_ttl`]).
+pub(crate) struct ListSnapshotStore {
+    ttl: Duration,
+    entries: Mutex<HashMap<u64, ListSnapshot>>,
 }
 
-fn list_snapshots() -> &'static Mutex<HashMap<u64, ListSnapshot>> {
-    static STORE: OnceLock<Mutex<HashMap<u64, ListSnapshot>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+impl ListSnapshotStore {
+    pub(crate) fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<u64, ListSnapshot>> {
+        self.entries.lock().expect("snapshot store not poisoned")
+    }
 }
 
 fn next_snapshot_id() -> u64 {
@@ -250,8 +250,7 @@ fn decode_list_snapshot_cursor(cursor: &str) -> Option<(u64, u64)> {
 
 /// Drop expired snapshots and enforce the cap (evict oldest). Called under the
 /// store lock on insert and lookup.
-fn evict_expired(store: &mut HashMap<u64, ListSnapshot>) {
-    let ttl = snapshot_ttl();
+fn evict_expired(store: &mut HashMap<u64, ListSnapshot>, ttl: Duration) {
     store.retain(|_, s| s.created_at.elapsed() < ttl);
     while store.len() > MAX_SNAPSHOTS {
         // Evict the oldest by created_at.
@@ -303,7 +302,13 @@ pub fn fs_list(ctx: &InvocationContext, req: &FsListRequest) -> Result<FsListRes
     // STABLE across directory mutation. The snapshot is validated against the
     // current query fingerprint and TTL.
     if let Some(cursor_str) = req.cursor.as_deref() {
-        return list_resume(cursor_str, fingerprint, limit, req.max_output_bytes);
+        return list_resume(
+            ctx.state().list_snapshots(),
+            cursor_str,
+            fingerprint,
+            limit,
+            req.max_output_bytes,
+        );
     }
 
     // First page: materialize + sort the full entry list.
@@ -318,7 +323,7 @@ pub fn fs_list(ctx: &InvocationContext, req: &FsListRequest) -> Result<FsListRes
         let mut result = build_list_page(&entries, None, 0, limit, req.max_output_bytes)?;
         if result.has_more && !result.entries.is_empty() {
             let position = result.entries.len() as u64;
-            let snapshot_id = store_snapshot(fingerprint, entries);
+            let snapshot_id = store_snapshot(ctx.state().list_snapshots(), fingerprint, entries);
             result.next_cursor = Some(encode_list_snapshot_cursor(snapshot_id, position));
         }
         Ok(result)
@@ -719,11 +724,9 @@ fn directory_identity(path: &Path) -> std::io::Result<DirectoryIdentity> {
 }
 
 /// Store a snapshot, evicting expired/over-cap entries first. Returns the id.
-fn store_snapshot(fingerprint: u64, entries: Vec<DirEntry>) -> u64 {
-    let mut store = list_snapshots()
-        .lock()
-        .expect("snapshot store not poisoned");
-    evict_expired(&mut store);
+fn store_snapshot(snapshots: &ListSnapshotStore, fingerprint: u64, entries: Vec<DirEntry>) -> u64 {
+    let mut store = snapshots.lock();
+    evict_expired(&mut store, snapshots.ttl);
     while store.len() >= MAX_SNAPSHOTS {
         if let Some((&oldest_id, _)) = store.iter().min_by_key(|(_, snapshot)| snapshot.created_at)
         {
@@ -748,6 +751,7 @@ fn store_snapshot(fingerprint: u64, entries: Vec<DirEntry>) -> u64 {
 /// decodes as a list-snapshot, the snapshot still exists, is within TTL, and
 /// matches the current query fingerprint; otherwise returns a typed error.
 fn list_resume(
+    snapshots: &ListSnapshotStore,
     cursor: &str,
     fingerprint: u64,
     limit: Option<u64>,
@@ -765,10 +769,8 @@ fn list_resume(
 
     let result: FsListResult;
     {
-        let mut store = list_snapshots()
-            .lock()
-            .expect("snapshot store not poisoned");
-        evict_expired(&mut store);
+        let mut store = snapshots.lock();
+        evict_expired(&mut store, snapshots.ttl);
         let snap = store.get(&id).ok_or_else(|| {
             ToolError::new(
                 ToolErrorCode::InvalidInput,
@@ -789,7 +791,7 @@ fn list_resume(
         }
         // Re-check TTL explicitly so the error is precise even if the global
         // sweep hasn't run.
-        if snap.created_at.elapsed() >= snapshot_ttl() {
+        if snap.created_at.elapsed() >= snapshots.ttl {
             store.remove(&id);
             return Err(ToolError::new(
                 ToolErrorCode::InvalidInput,

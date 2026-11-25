@@ -23,7 +23,8 @@ pub mod containment {
 
 pub use artifact::{
     ArtifactCleanupRequest, ArtifactCleanupResult, ArtifactReadRequest, ArtifactReadResult,
-    ArtifactRef, ArtifactWriter, cleanup as artifact_cleanup, read as artifact_read,
+    ArtifactRef, ArtifactStoreConfig, ArtifactWriter, cleanup as artifact_cleanup,
+    read as artifact_read,
 };
 pub use project::{
     ProjectAction, ProjectCommandRequest, ProjectCommandResult, ProjectDetectRequest,

@@ -14,9 +14,40 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use crate::error::{ToolError, ToolErrorCode};
+use crate::state::ToolkitState;
 
 const DEFAULT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const DEFAULT_QUARANTINE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Location and lifecycle policy of the raw-artifact store.
+///
+/// The toolkit has no implicit artifact directory and reads no environment
+/// variable: the embedder chooses the root. Several states (or processes) may
+/// share one root; the store's on-disk lock and quota ledger coordinate them,
+/// and every party sharing a root must use the same `max_total_bytes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactStoreConfig {
+    /// Store root. Created (mode 0700 on Unix) on first use.
+    pub root: PathBuf,
+    /// How long a published artifact stays readable (default 30 days).
+    pub retention: Duration,
+    /// How long an expired artifact stays quarantined before purge
+    /// (default 7 days).
+    pub quarantine: Duration,
+    /// Shared quota across the store in bytes; `0` means unlimited.
+    pub max_total_bytes: u64,
+}
+
+impl ArtifactStoreConfig {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            retention: DEFAULT_RETENTION,
+            quarantine: DEFAULT_QUARANTINE,
+            max_total_bytes: 0,
+        }
+    }
+}
 
 /// Public immutable reference to one server-owned artifact record.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -116,6 +147,9 @@ struct ArtifactRecord {
 }
 
 struct StorePaths {
+    retention: Duration,
+    quarantine_age: Duration,
+    max_total_bytes: u64,
     root: PathBuf,
     staging: PathBuf,
     objects: PathBuf,
@@ -125,11 +159,12 @@ struct StorePaths {
 }
 
 impl StorePaths {
-    fn current_config() -> Self {
-        let root = std::env::var_os("XUANLING_ARTIFACT_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("xuanling-mcp-artifacts"));
+    fn from_config(config: &ArtifactStoreConfig) -> Self {
+        let root = config.root.clone();
         Self {
+            retention: config.retention,
+            quarantine_age: config.quarantine,
+            max_total_bytes: config.max_total_bytes,
             staging: root.join("staging"),
             objects: root.join("objects"),
             records: root.join("records"),
@@ -139,8 +174,8 @@ impl StorePaths {
         }
     }
 
-    fn for_current_config() -> Result<Self, ToolError> {
-        let paths = Self::current_config();
+    fn prepared(config: &ArtifactStoreConfig) -> Result<Self, ToolError> {
+        let paths = Self::from_config(config);
         for dir in [
             &paths.root,
             &paths.staging,
@@ -236,9 +271,13 @@ pub struct ArtifactWriter {
 }
 
 impl ArtifactWriter {
-    pub fn create(kind: &str, owner: &str) -> Result<Self, ToolError> {
-        let paths = StorePaths::for_current_config()?;
-        let configured_limit = configured_quota_limit()?;
+    pub fn create(
+        config: &ArtifactStoreConfig,
+        kind: &str,
+        owner: &str,
+    ) -> Result<Self, ToolError> {
+        let paths = StorePaths::prepared(config)?;
+        let configured_limit = paths.max_total_bytes;
         let id = uuid::Uuid::now_v7().to_string();
         let staging_path = paths.staging.join(format!("{id}.tmp"));
         let _store_lock = StoreLock::acquire(&paths)?;
@@ -379,7 +418,7 @@ impl ArtifactWriter {
             version: 1,
             artifact: artifact.clone(),
             object_key: sha256,
-            expires_at: format_rfc3339(OffsetDateTime::now_utc() + retention_duration()),
+            expires_at: format_rfc3339(OffsetDateTime::now_utc() + self.paths.retention),
             quarantined_at: None,
         };
         let record_path = self.paths.record_path(&self.id);
@@ -444,10 +483,13 @@ impl Drop for ArtifactWriter {
     }
 }
 
-pub fn read(req: &ArtifactReadRequest) -> Result<ArtifactReadResult, ToolError> {
+pub fn read(
+    state: &ToolkitState,
+    req: &ArtifactReadRequest,
+) -> Result<ArtifactReadResult, ToolError> {
     use base64::Engine;
     validate_id(&req.id)?;
-    let paths = StorePaths::for_current_config()?;
+    let paths = StorePaths::prepared(state.artifact_config())?;
     let _store_lock = StoreLock::acquire(&paths)?;
     let record_path = paths.record_path(&req.id);
     let record = match read_record(&record_path) {
@@ -539,11 +581,15 @@ pub fn read(req: &ArtifactReadRequest) -> Result<ArtifactReadResult, ToolError> 
     })
 }
 
-pub fn cleanup(req: &ArtifactCleanupRequest) -> Result<ArtifactCleanupResult, ToolError> {
+pub fn cleanup(
+    state: &ToolkitState,
+    req: &ArtifactCleanupRequest,
+) -> Result<ArtifactCleanupResult, ToolError> {
+    let config = state.artifact_config();
     let paths = if req.dry_run {
-        StorePaths::current_config()
+        StorePaths::from_config(config)
     } else {
-        StorePaths::for_current_config()?
+        StorePaths::prepared(config)?
     };
     cleanup_store(&paths, req.dry_run)
 }
@@ -554,7 +600,7 @@ fn cleanup_store(paths: &StorePaths, dry_run: bool) -> Result<ArtifactCleanupRes
     } else {
         Some(StoreLock::acquire(paths)?)
     };
-    let configured_limit = configured_quota_limit()?;
+    let configured_limit = paths.max_total_bytes;
     if dry_run {
         validate_quota_limit(paths, configured_limit)?;
     } else {
@@ -593,7 +639,7 @@ fn cleanup_store_locked(
             .quarantined_at
             .as_deref()
             .expect("validated quarantine record has a timestamp");
-        if !older_than(quarantined_at, quarantine_duration())? {
+        if !older_than(quarantined_at, paths.quarantine_age)? {
             continue;
         }
         if dry_run {
@@ -1026,22 +1072,6 @@ fn older_than(timestamp: &str, age: Duration) -> Result<bool, ToolError> {
     Ok(OffsetDateTime::now_utc() >= timestamp + age)
 }
 
-fn retention_duration() -> Duration {
-    env_duration("XUANLING_ARTIFACT_TTL_SECONDS", DEFAULT_RETENTION)
-}
-
-fn quarantine_duration() -> Duration {
-    env_duration("XUANLING_ARTIFACT_QUARANTINE_SECONDS", DEFAULT_QUARANTINE)
-}
-
-fn env_duration(name: &str, default: Duration) -> Duration {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .unwrap_or(default)
-}
-
 fn now_rfc3339() -> String {
     format_rfc3339(OffsetDateTime::now_utc())
 }
@@ -1124,7 +1154,7 @@ fn set_private_file_permissions(_path: &Path) -> std::io::Result<()> {
 }
 
 fn reserve_quota(paths: &StorePaths, bytes: u64) -> Result<(), ToolError> {
-    let configured_limit = configured_quota_limit()?;
+    let configured_limit = paths.max_total_bytes;
     let limit = read_quota_limit(paths)?;
     if configured_limit != limit {
         return Err(quota_config_mismatch(configured_limit, limit));
@@ -1157,26 +1187,6 @@ fn reserve_quota(paths: &StorePaths, bytes: u64) -> Result<(), ToolError> {
 
 fn release_quota(paths: &StorePaths, _bytes: u64) -> Result<(), ToolError> {
     reconcile_quota(paths).map(|_| ())
-}
-
-fn configured_quota_limit() -> Result<u64, ToolError> {
-    match std::env::var("XUANLING_ARTIFACT_MAX_TOTAL_BYTES") {
-        Ok(value) => value.parse::<u64>().map_err(|_| {
-            ToolError::new(
-                ToolErrorCode::InvalidInput,
-                "process.artifact.quota",
-                "XUANLING_ARTIFACT_MAX_TOTAL_BYTES must be an unsigned integer",
-            )
-            .with_details(serde_json::json!({"reason": "artifact_quota_config_invalid"}))
-        }),
-        Err(std::env::VarError::NotPresent) => Ok(0),
-        Err(std::env::VarError::NotUnicode(_)) => Err(ToolError::new(
-            ToolErrorCode::InvalidInput,
-            "process.artifact.quota",
-            "XUANLING_ARTIFACT_MAX_TOTAL_BYTES must be valid Unicode",
-        )
-        .with_details(serde_json::json!({"reason": "artifact_quota_config_invalid"}))),
-    }
 }
 
 /// Rebuild the shared quota ledger from retained objects and live staging

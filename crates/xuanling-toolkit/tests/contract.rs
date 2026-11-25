@@ -30,5 +30,9 @@ mod process_contract;
 mod process_run_contract;
 #[path = "contract/project_contract.rs"]
 mod project_contract;
+#[path = "contract/state_contract.rs"]
+mod state_contract;
+#[path = "contract/support.rs"]
+mod support;
 #[path = "contract/system_contract.rs"]
 mod system_contract;

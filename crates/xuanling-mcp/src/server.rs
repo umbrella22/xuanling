@@ -21,8 +21,8 @@ use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 use xuanling_memory::{MemoryStore, ToolError, ToolErrorCode};
-use xuanling_toolkit::FilesystemScope;
 use xuanling_toolkit::path::PathContext;
+use xuanling_toolkit::{FilesystemScope, ToolkitConfig, ToolkitState};
 
 use crate::handlers;
 use crate::profile::ToolProfileSelection;
@@ -198,6 +198,10 @@ pub struct XuanlingServer {
     memory: MemoryHandle,
     path_context: PathContext,
     filesystem_scope: FilesystemScope,
+    /// Toolkit state shared by every call this server (and its clones)
+    /// handles: mutation lock, ChangeSets, sessions, list snapshots and the
+    /// artifact store location.
+    toolkit: ToolkitState,
     default_namespace: Option<String>,
     tool_profiles: ToolProfileSelection,
     catalog: Arc<CatalogState>,
@@ -214,6 +218,7 @@ impl Default for XuanlingServer {
             memory: MemoryHandle::none(),
             path_context: PathContext::default(),
             filesystem_scope: FilesystemScope::Unrestricted,
+            toolkit: default_toolkit_state(),
             default_namespace: None,
             tool_profiles,
             catalog,
@@ -313,6 +318,7 @@ impl XuanlingServer {
             memory,
             path_context,
             filesystem_scope,
+            toolkit: default_toolkit_state(),
             default_namespace,
             tool_profiles,
             catalog,
@@ -323,6 +329,18 @@ impl XuanlingServer {
     /// Enable the ZCode compatibility shim (C-16): top-level parameters whose
     /// schema resolves to an object accept a JSON-encoded string. Default is
     /// strict; only a deployment facing the known-buggy host turns this on.
+    /// Replace the toolkit state. Clones of the returned server share it; two
+    /// servers given the same state share ChangeSet ids, sessions, list
+    /// cursors and the mutation lock.
+    pub fn with_toolkit_state(mut self, toolkit: ToolkitState) -> Self {
+        self.toolkit = toolkit;
+        self
+    }
+
+    pub fn toolkit_state(&self) -> &ToolkitState {
+        &self.toolkit
+    }
+
     pub fn with_compat_lenient_object_params(mut self, enabled: bool) -> Self {
         self.compat_lenient_object_params = enabled;
         self
@@ -451,6 +469,7 @@ impl ServerHandler for XuanlingServer {
         let memory_handle = self.memory.clone();
         let path_context = self.path_context.clone();
         let filesystem_scope = self.filesystem_scope.clone();
+        let toolkit = self.toolkit.clone();
         let default_namespace = self.default_namespace.clone();
         let tool_profiles = self.tool_profiles.clone();
         let compat_lenient_object_params = self.compat_lenient_object_params;
@@ -476,14 +495,66 @@ impl ServerHandler for XuanlingServer {
                 &arguments,
                 &context,
                 &memory_handle,
-                &path_context,
-                &filesystem_scope,
-                default_namespace.as_deref(),
+                handlers::CallScope {
+                    path_context: &path_context,
+                    filesystem_scope: &filesystem_scope,
+                    toolkit: &toolkit,
+                    default_namespace: default_namespace.as_deref(),
+                },
             )
             .await;
             result.map(CallToolResponse::from)
         })
     }
+}
+
+/// Artifact root used when no `XUANLING_ARTIFACT_DIR` is configured.
+pub fn default_artifact_root() -> PathBuf {
+    std::env::temp_dir().join("xuanling-mcp-artifacts")
+}
+
+fn default_toolkit_state() -> ToolkitState {
+    ToolkitState::new(ToolkitConfig::new(default_artifact_root()))
+}
+
+/// Map the MCP binary's documented environment variables onto a
+/// [`ToolkitConfig`]. The toolkit library itself reads no environment.
+///
+/// - `XUANLING_ARTIFACT_DIR` (default: `<tmp>/xuanling-mcp-artifacts`)
+/// - `XUANLING_ARTIFACT_TTL_SECONDS`, `XUANLING_ARTIFACT_QUARANTINE_SECONDS`
+/// - `XUANLING_ARTIFACT_MAX_TOTAL_BYTES` (`0` or unset = unlimited)
+/// - `XUANLING_LIST_SNAPSHOT_TTL_MS`
+///
+/// A present but malformed value is a startup error rather than a silent
+/// fallback to the default.
+pub fn toolkit_config_from_env() -> Result<ToolkitConfig, String> {
+    fn var(name: &str) -> Result<Option<u64>, String> {
+        match std::env::var(name) {
+            Ok(value) => value
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| format!("{name} must be an unsigned integer")),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} must be valid Unicode")),
+        }
+    }
+    let root = std::env::var_os("XUANLING_ARTIFACT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_artifact_root);
+    let mut config = ToolkitConfig::new(root);
+    if let Some(secs) = var("XUANLING_ARTIFACT_TTL_SECONDS")? {
+        config.artifacts.retention = std::time::Duration::from_secs(secs);
+    }
+    if let Some(secs) = var("XUANLING_ARTIFACT_QUARANTINE_SECONDS")? {
+        config.artifacts.quarantine = std::time::Duration::from_secs(secs);
+    }
+    if let Some(bytes) = var("XUANLING_ARTIFACT_MAX_TOTAL_BYTES")? {
+        config.artifacts.max_total_bytes = bytes;
+    }
+    if let Some(ms) = var("XUANLING_LIST_SNAPSHOT_TTL_MS")? {
+        config.list_snapshot_ttl = std::time::Duration::from_millis(ms);
+    }
+    Ok(config)
 }
 
 #[cfg(test)]

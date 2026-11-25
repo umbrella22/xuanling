@@ -80,7 +80,10 @@ fn descendant_helper_stage(lease_path: &std::path::Path) -> PipelineStage {
 }
 
 fn ctx() -> InvocationContext {
-    InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
+    InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
 }
 
 #[cfg(feature = "test-fixtures")]
@@ -406,8 +409,11 @@ async fn process_output_is_complete_without_server_cap() {
     // is that whatever was captured is complete (ends with a newline), not
     // mid-chunk-capped. We use cancellation to stop it.
     let cancel = ManualCancellation::new();
-    let ctx = InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
-        .with_cancellation(Arc::new(cancel.clone()));
+    let ctx = InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(cancel.clone()));
     let cancel2 = cancel.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -440,8 +446,11 @@ async fn process_cancel_settles_tee_and_stdin_workers() {
         preview_max_bytes: Some(64),
     };
     let cancel = ManualCancellation::new();
-    let ctx = InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
-        .with_cancellation(Arc::new(cancel.clone()));
+    let ctx = InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(cancel.clone()));
     let cancel2 = cancel.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -488,8 +497,11 @@ async fn process_has_no_implicit_deadline() {
 async fn mcp_cancellation_terminates_direct_child_and_drains_output() {
     // sleep 30; cancel immediately; must return Cancelled quickly.
     let cancel = ManualCancellation::new();
-    let ctx = InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
-        .with_cancellation(Arc::new(cancel.clone()));
+    let ctx = InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(cancel.clone()));
     cancel.cancel();
     let req = ProcessRunRequest {
         program: "sleep".to_string(),
@@ -558,8 +570,11 @@ async fn cancel_terminates_process_group_on_unix() {
     // ADR 0027 §9.3: cancelling a running session_exec terminates the whole
     // process GROUP (the child + descendants), not just the direct child.
     let cancel = ManualCancellation::new();
-    let ctx = InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
-        .with_cancellation(Arc::new(cancel.clone()));
+    let ctx = InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(cancel.clone()));
     let open = session_open(
         &ctx,
         &SessionOpenRequest {
@@ -624,8 +639,11 @@ async fn cancel_terminates_process_group_on_unix() {
 #[tokio::test]
 async fn cancel_terminates_job_tree_on_windows() {
     let cancel = ManualCancellation::new();
-    let ctx = InvocationContext::new(PathContext::new(std::path::PathBuf::from(".")))
-        .with_cancellation(Arc::new(cancel.clone()));
+    let ctx = InvocationContext::new(
+        PathContext::new(std::path::PathBuf::from(".")),
+        crate::support::state(),
+    )
+    .with_cancellation(Arc::new(cancel.clone()));
     let dir = tempfile::tempdir().expect("temp dir");
     let lease_path = dir.path().join("descendant.lease");
     let request = ProcessRunRequest {
@@ -967,12 +985,15 @@ async fn bounded_stream_overflow_spills_complete_artifact() {
         .stdout_artifact
         .expect("a truncated stream must carry an artifact ref");
     assert_eq!(artifact.size_bytes, 10);
-    let read = artifact_read(&ArtifactReadRequest {
-        id: artifact.id.clone(),
-        read_capability: artifact.read_capability.clone(),
-        offset: None,
-        length: None,
-    })
+    let read = artifact_read(
+        &crate::support::state(),
+        &ArtifactReadRequest {
+            id: artifact.id.clone(),
+            read_capability: artifact.read_capability.clone(),
+            offset: None,
+            length: None,
+        },
+    )
     .expect("artifact read");
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
