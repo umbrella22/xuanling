@@ -24,7 +24,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::PathAccess;
@@ -34,9 +33,10 @@ use crate::invocation::InvocationContext;
 use crate::state::ToolkitState;
 
 /// ChangeSet lifecycle state (plan §8.1).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum ChangeSetState {
     Prepared,
     DryRun,

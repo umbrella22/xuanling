@@ -8,7 +8,6 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -50,7 +49,8 @@ impl ArtifactStoreConfig {
 }
 
 /// Public immutable reference to one server-owned artifact record.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactRef {
     /// Opaque record id. It is not a filesystem path and is validated before
@@ -80,9 +80,10 @@ pub struct ArtifactRef {
     pub cleanup_state: ArtifactCleanupState,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum ArtifactCleanupState {
     Active,
     Quarantined,
@@ -92,7 +93,8 @@ pub enum ArtifactCleanupState {
 /// Controlled read request. `id` is the only locator accepted; there is no
 /// path field. `length` uses bytes; callers decide whether an omitted length
 /// means a bounded default or an explicit complete read at their own boundary.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactReadRequest {
     pub id: String,
@@ -104,7 +106,8 @@ pub struct ArtifactReadRequest {
     pub length: Option<u64>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactReadResult {
     pub id: String,
@@ -119,7 +122,8 @@ pub struct ArtifactReadResult {
     pub next_offset: Option<u64>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactCleanupRequest {
     /// `true` reports candidates without moving/purging anything.
@@ -127,7 +131,8 @@ pub struct ArtifactCleanupRequest {
     pub dry_run: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactCleanupResult {
     pub dry_run: bool,

@@ -8,7 +8,6 @@
 use std::io::Write;
 use std::path::Path;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{map_io_error, resolve_path, sha256_hex};
@@ -16,17 +15,19 @@ use crate::PathAccess;
 use crate::error::{ToolError, ToolErrorCode};
 use crate::invocation::InvocationContext;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum WriteMode {
     Create,
     Overwrite,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum NewlineMode {
     /// Overwrite of an existing text file keeps the detected dominant newline;
     /// new files use the content as-is. (default)
@@ -44,7 +45,8 @@ pub enum NewlineMode {
 // fs_mkdir
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsMkdirRequest {
     pub path: String,
@@ -58,7 +60,8 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsMkdirResult {
     pub created: bool,
@@ -89,7 +92,8 @@ pub fn fs_mkdir(ctx: &InvocationContext, req: &FsMkdirRequest) -> Result<FsMkdir
 // fs_write_text
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsWriteTextRequest {
     pub path: String,
@@ -110,7 +114,8 @@ fn default_overwrite() -> WriteMode {
     WriteMode::Overwrite
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsWriteTextResult {
     pub created: bool,
@@ -253,7 +258,8 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
 // fs_replace_text
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsReplaceTextRequest {
     pub path: String,
@@ -267,7 +273,8 @@ pub struct FsReplaceTextRequest {
     pub expected_sha256: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsReplaceTextResult {
     pub replacements: u64,
@@ -345,7 +352,8 @@ pub fn fs_replace_text(
 /// `fs_patch` request (ADR 0013 v2 / ADR 0027 §8). Strict single-file unified
 /// diff with a preimage CAS guard. `content`/`text`/`replacement` are NOT
 /// accepted (zero write on any parse failure).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsPatchRequest {
     pub path: String,
@@ -357,7 +365,8 @@ pub struct FsPatchRequest {
     pub base_dir: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct FsPatchResult {
     pub hunks_applied: u64,
     pub before_sha256: String,
@@ -620,7 +629,8 @@ fn invalid_diff(reason: &str) -> ToolError {
 /// `fs_edit` request. Precise `old`->`new` replacement; by default the match
 /// must be UNIQUE (`replace_all=false`). Multiple matches return their
 /// line/column locations WITHOUT writing (plan §8.2/§8.4).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsEditRequest {
     pub path: String,
@@ -648,13 +658,15 @@ fn default_include_diff() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct MatchLocation {
     pub line: u64,
     pub column: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct FsEditResult {
     pub replacements: u64,
     pub before_sha256: String,

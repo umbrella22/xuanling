@@ -23,7 +23,6 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 #[cfg(windows)]
 use std::path::Component;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::PathAccess;
@@ -127,7 +126,8 @@ impl Default for PathContext {
 }
 
 /// `path_resolve` request (plan §7.1).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PathResolveRequest {
     pub path: String,
@@ -143,7 +143,8 @@ pub struct PathResolveRequest {
 
 /// `path_resolve` result. `path` is the display form; `absolute_path` is the
 /// canonicalized form when available.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PathResolveResult {
     pub path: String,
@@ -194,7 +195,8 @@ pub fn resolve(
 }
 
 /// `path_relative` request (plan §7.1).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PathRelativeRequest {
     pub path: String,
@@ -204,7 +206,8 @@ pub struct PathRelativeRequest {
 /// `path_relative` result. `relative_path` uses `/` as the portable separator.
 /// Returns `unsupported` when the two paths cannot be expressed relatively
 /// (e.g. cross-drive on Windows).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PathRelativeResult {
     pub relative_path: String,

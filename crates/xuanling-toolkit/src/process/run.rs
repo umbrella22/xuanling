@@ -9,7 +9,6 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
@@ -21,7 +20,8 @@ use crate::process::artifact::{ArtifactRef, ArtifactStoreConfig, ArtifactWriter}
 use crate::process::tree::{self, AbortOnDrop, ProcessTree, ProcessTreeGuard};
 
 /// `process_run` request (plan §7.3). NO shell-string field, NO server timeout.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProcessRunRequest {
     pub program: String,
@@ -59,7 +59,8 @@ pub struct ProcessRunRequest {
     pub preview_max_bytes: Option<u64>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ProcessRunResult {
     pub success: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -749,7 +750,8 @@ fn signal_name(s: i32) -> &'static str {
 /// One stage of a pipeline. Direct argv only — `{program, args, env, cwd}`.
 /// There is intentionally NO shell-string field: connection is by stdout→stdin
 /// byte pipes, never by reinterpreting a user string through `sh -c`/`cmd /C`.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PipelineStage {
     pub program: String,
@@ -901,7 +903,8 @@ fn pipeline_parse_error(offset: usize, message: &str) -> ToolError {
     }))
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProcessPipelineRequest {
     pub stages: Vec<PipelineStage>,
@@ -921,7 +924,8 @@ pub struct ProcessPipelineRequest {
     pub deterministic: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct PipelineStageResult {
     pub program: String,
     pub success: bool,
@@ -945,7 +949,8 @@ pub struct PipelineStageResult {
     pub stderr_preview_lossy: Option<bool>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ProcessPipelineResult {
     /// True iff every stage exited successfully.
     pub success: bool,

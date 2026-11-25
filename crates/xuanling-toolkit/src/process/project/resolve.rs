@@ -6,7 +6,6 @@
 //! projects/package-managers/targets match and a unique result cannot be
 //! determined, return `conflict` with candidates (no silent PATH-order guess).
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,9 +17,10 @@ use crate::invocation::InvocationContext;
 use crate::process::ProcessStreamMode;
 use crate::process::run::{ProcessRunRequest, process_run};
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum ProjectAction {
     Check,
     Test,
@@ -31,7 +31,8 @@ pub enum ProjectAction {
     Run,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCommandRequest {
     pub project_path: String,
@@ -44,7 +45,8 @@ pub struct ProjectCommandRequest {
     pub base_dir: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCommandResult {
     pub program: String,
@@ -54,7 +56,8 @@ pub struct ProjectCommandResult {
     pub ecosystem: ProjectEcosystem,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProjectRunRequest {
     pub project_path: String,
@@ -80,7 +83,8 @@ pub struct ProjectRunRequest {
     pub deterministic: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ProjectRunResult {
     pub program: String,
     pub args: Vec<String>,

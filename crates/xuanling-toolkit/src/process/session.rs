@@ -15,7 +15,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
@@ -30,7 +29,8 @@ use crate::process::tree::{self, AbortOnDrop, ProcessTree, ProcessTreeGuard};
 use crate::state::ToolkitState;
 
 /// Open a session bound to a cwd/env (plan §9.2).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SessionOpenRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,14 +41,16 @@ pub struct SessionOpenRequest {
     pub inherit_env: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct SessionOpenResult {
     pub session_id: String,
 }
 
 /// Run a direct-argv command inside a session. The session's cwd/env are applied
 /// (the request's env overrides). NO shell — argv only.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SessionExecRequest {
     pub session_id: String,
@@ -76,13 +78,15 @@ pub struct SessionExecRequest {
 /// Result of a session_exec (same shape as process_run's result).
 pub type SessionExecResult = super::run::ProcessRunResult;
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SessionCloseRequest {
     pub session_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct SessionCloseResult {
     /// Process-tree ids that session_close attempted to terminate.
     pub terminated_process_trees: Vec<i64>,

@@ -6,7 +6,6 @@
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{map_io_error, resolve_path};
@@ -18,7 +17,8 @@ use crate::invocation::InvocationContext;
 // fs_search
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsSearchRequest {
     pub path: String,
@@ -40,7 +40,8 @@ pub struct FsSearchRequest {
 /// Optional traversal and path filters for [`search_with_options`]. Kept
 /// separate from [`FsSearchRequest`] so existing raw toolkit callers retain
 /// their source-compatible, unfiltered search contract.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsSearchOptions {
     /// Include hidden path components. Defaults to false.
@@ -68,14 +69,16 @@ pub struct FsSearchOptions {
     pub group_by_line: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SearchOccurrence {
     pub column: u64,
     pub r#match: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SearchMatch {
     pub path: String,
@@ -89,7 +92,8 @@ pub struct SearchMatch {
     pub occurrences: Option<Vec<SearchOccurrence>>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsSearchResult {
     pub matches: Vec<SearchMatch>,
@@ -529,7 +533,8 @@ fn collect_files(
 // fs_glob
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsGlobRequest {
     pub path: String,
@@ -550,7 +555,8 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsGlobResult {
     pub matches: Vec<GlobMatch>,
@@ -560,7 +566,8 @@ pub struct FsGlobResult {
     pub has_more: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GlobMatch {
     pub path: String,

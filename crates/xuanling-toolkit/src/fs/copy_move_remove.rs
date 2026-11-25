@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{map_io_error, resolve_path};
@@ -18,7 +17,8 @@ use crate::invocation::InvocationContext;
 // fs_copy
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsCopyRequest {
     pub from: String,
@@ -213,7 +213,8 @@ fn stage_copy_over_remove_dest(from: &Path, to: &Path) -> Result<(), ToolError> 
     Ok(())
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsCopyResult {
     pub copied_files: u64,
@@ -433,7 +434,8 @@ fn copy_symlink(src: &Path, dest: &Path) -> Result<(), ToolError> {
 // fs_move
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsMoveRequest {
     pub from: String,
@@ -444,7 +446,8 @@ pub struct FsMoveRequest {
     pub overwrite: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsMoveResult {
     pub moved: bool,
@@ -669,7 +672,8 @@ pub fn fs_move(ctx: &InvocationContext, req: &FsMoveRequest) -> Result<FsMoveRes
 // fs_remove
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsRemoveRequest {
     pub path: String,
@@ -684,7 +688,8 @@ pub struct FsRemoveRequest {
     pub missing_ok: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsRemoveResult {
     pub removed: bool,

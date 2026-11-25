@@ -6,19 +6,20 @@
 //! Windows). It deliberately does NOT return the full environment block or any
 //! secret — only the minimal facts above.
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ToolError;
 
 /// Request for `system_info` — empty object (no caller inputs).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SystemInfoRequest {}
 
 /// `system_info` result. Fields are the same shape across Windows/macOS/Linux;
 /// only the values differ.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SystemInfoResult {
     /// XuanLing server/toolkit release version. This is the release identity,

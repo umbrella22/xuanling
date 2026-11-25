@@ -1,6 +1,5 @@
 //! `project_detect` — ecosystem marker discovery (plan §7.4).
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -8,9 +7,10 @@ use crate::PathAccess;
 use crate::error::{ToolError, ToolErrorCode};
 use crate::invocation::InvocationContext;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum ProjectEcosystem {
     Rust,
     Node,
@@ -21,7 +21,8 @@ pub enum ProjectEcosystem {
     Unknown,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProjectDetectRequest {
     pub path: String,
@@ -29,7 +30,8 @@ pub struct ProjectDetectRequest {
     pub base_dir: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProjectDetectResult {
     pub path: String,

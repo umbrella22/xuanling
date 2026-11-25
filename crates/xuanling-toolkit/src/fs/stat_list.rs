@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{map_io_error, resolve_path};
@@ -17,7 +16,8 @@ use crate::error::{ToolError, ToolErrorCode};
 use crate::invocation::InvocationContext;
 
 /// `fs_stat` request.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsStatRequest {
     pub path: String,
@@ -29,7 +29,8 @@ pub struct FsStatRequest {
     pub follow_symlinks: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsStatResult {
     pub path: String,
@@ -49,9 +50,10 @@ pub struct FsStatResult {
     pub symlink_target: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum EntryKind {
     File,
     Directory,
@@ -124,7 +126,8 @@ fn system_time_rfc3339(t: std::io::Result<std::time::SystemTime>) -> Option<Stri
 // ---------------------------------------------------------------------------
 
 /// `fs_list` request (plan §7.2).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsListRequest {
     pub path: String,
@@ -151,7 +154,8 @@ pub struct FsListRequest {
     pub max_output_bytes: Option<u64>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DirEntry {
     pub path: String,
@@ -161,7 +165,8 @@ pub struct DirEntry {
     pub symlink_target: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsListResult {
     pub entries: Vec<DirEntry>,

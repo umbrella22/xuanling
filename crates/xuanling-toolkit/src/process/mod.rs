@@ -41,13 +41,13 @@ pub use session::{
 };
 pub use which::{ProcessWhichRequest, ProcessWhichResult, WhichCandidate, process_which};
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// How a child stream (stdout/stderr) is captured (plan §7.3).
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum ProcessStreamMode {
     /// Capture fully and return inline. Default for stdio MCP so server
     /// stdout (the MCP framing channel) is never polluted by child output.

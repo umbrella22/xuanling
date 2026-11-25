@@ -1,6 +1,5 @@
 //! `fs_read_text`, `fs_read_bytes`, `fs_hash` (plan §7.2).
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Seek, SeekFrom};
 
@@ -18,7 +17,8 @@ use crate::invocation::InvocationContext;
 /// rejected at the MCP layer. On resume the toolkit re-hashes the file and
 /// compares to `preimage_sha256`; a mismatch (concurrent modification) returns
 /// `conflict` instead of splicing inconsistent fragments (ADR 0027 §6.1).
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TextResume {
     /// Byte offset where the next window starts.
     pub offset_bytes: u64,
@@ -30,22 +30,25 @@ pub struct TextResume {
     pub line_range: Option<TextLineRange>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TextLineRange {
     pub start_line: u32,
     pub end_line: u32,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(rename_all = "snake_case"))]
 pub enum TextReadFormat {
     #[default]
     Raw,
     Numbered,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsReadTextRequest {
     pub path: String,
@@ -79,7 +82,8 @@ pub struct FsReadTextRequest {
     pub resume: Option<TextResume>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsReadTextResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1015,7 +1019,8 @@ fn resolve_line_range(
 /// `fs_read_bytes` only. On resume the toolkit re-hashes the file; a mismatch
 /// (file replaced/truncated/grown) returns `conflict` instead of silently
 /// reading a different file version.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ByteResume {
     /// Byte offset where the next window starts.
     pub offset_bytes: u64,
@@ -1023,7 +1028,8 @@ pub struct ByteResume {
     pub sha256: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsReadBytesRequest {
     pub path: String,
@@ -1042,7 +1048,8 @@ pub struct FsReadBytesRequest {
     pub resume: Option<ByteResume>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsReadBytesResult {
     /// base64-encoded bytes.
@@ -1216,7 +1223,8 @@ pub fn read_bytes(
 // fs_hash
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsHashRequest {
     pub path: String,
@@ -1231,7 +1239,8 @@ fn default_algo() -> String {
     "sha256".to_string()
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FsHashResult {
     pub algorithm: String,

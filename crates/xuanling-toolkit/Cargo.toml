@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+# JSON Schema derives on every request/result type. Off by default so a
+# library embedder that does not publish tool schemas does not compile
+# schemars; xuanling-mcp enables it.
+schemars = ["dep:schemars"]
 test-fixtures = []
 
 [dependencies]
@@ -15,7 +19,7 @@ ignore = { workspace = true }
 libc = { workspace = true }
 pathdiff = "0.2"
 regex = { workspace = true }
-schemars = "1"
+schemars = { version = "1", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
