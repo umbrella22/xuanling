@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use clap::{Args, ValueEnum};
 use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::config::RuntimeConfig;
-use crate::error::BridgeError;
+use crate::error::{BridgeError, ErrorCode};
 use crate::jobs::{FinalResult, Registry, TerminalStatus, WaitOutcome};
 use crate::supervisor;
 use crate::task::SubmitInput;
@@ -67,19 +68,42 @@ pub struct RunArgs {
 
 /// Execute one single-turn job until terminal settlement or `cancel_signal`.
 pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> u8 {
-    let config = match RuntimeConfig::load(Some(&args.config)).await {
+    tokio::pin!(cancel_signal);
+    let stop_probe = CancellationToken::new();
+    let loading = RuntimeConfig::load_cancellable(Some(&args.config), &stop_probe);
+    tokio::pin!(loading);
+    let loaded = tokio::select! {
+        // Poll the OS signal listener before the loader can spawn a probe.
+        biased;
+        () = &mut cancel_signal => {
+            stop_probe.cancel();
+            // Dropping the loader here would skip tree termination and reaping.
+            if let Err(error) = loading.await && error.code == ErrorCode::CleanupUnconfirmed {
+                emit_stderr_json(&error);
+                return 1;
+            }
+            return interrupted_before_submit();
+        }
+        loaded = &mut loading => loaded,
+    };
+    let config = match loaded {
         Ok(config) => config,
         Err(error) => {
-            emit_stderr_error(&error);
+            emit_stderr_json(&error);
             return 2;
         }
     };
 
     let (prompt, task_file) = if args.prompt_stdin {
-        match read_stdin_prompt(config.max_prompt_bytes).await {
+        let input = tokio::select! {
+            biased;
+            () = &mut cancel_signal => return interrupted_before_submit(),
+            input = read_stdin_prompt(config.max_prompt_bytes) => input,
+        };
+        match input {
             Ok(text) => (Some(text), None),
             Err(error) => {
-                emit_stderr_error(&error);
+                emit_stderr_json(&error);
                 return 2;
             }
         }
@@ -90,7 +114,7 @@ pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> 
     let workspace_id = match resolve_workspace(args.workspace, &config) {
         Ok(id) => id,
         Err(error) => {
-            emit_stderr_error(&error);
+            emit_stderr_json(&error);
             return 2;
         }
     };
@@ -111,10 +135,16 @@ pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> 
         deadline_ms: args.deadline_ms,
     };
 
-    let outcome = match registry.submit_mode(submit, false) {
+    // A signal queued during synchronous preflight wins over job acceptance.
+    let submitted = tokio::select! {
+        biased;
+        () = &mut cancel_signal => return interrupted_before_submit(),
+        submitted = async { registry.submit_mode(submit, false) } => submitted,
+    };
+    let outcome = match submitted {
         Ok(outcome) => outcome,
         Err(error) => {
-            emit_stderr_error(&error);
+            emit_stderr_json(&error);
             registry.shutdown().await;
             return 2;
         }
@@ -123,7 +153,7 @@ pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> 
     let job = outcome.job;
     let job_id = job.id.clone();
     let Some(adapter) = registry.config.adapter(&job.task.adapter) else {
-        emit_stderr_error(&BridgeError::internal("accepted adapter disappeared"));
+        emit_stderr_json(&BridgeError::internal("accepted adapter disappeared"));
         registry.shutdown().await;
         return 1;
     };
@@ -139,12 +169,12 @@ pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> 
             match waited {
                 Ok(WaitOutcome::Final(result)) => result,
                 Ok(_) => {
-                    emit_stderr_error(&BridgeError::internal("single-turn run did not reach a final state"));
+                    emit_stderr_json(&BridgeError::internal("single-turn run did not reach a final state"));
                     registry.shutdown().await;
                     return 1;
                 }
                 Err(error) => {
-                    emit_stderr_error(&error);
+                    emit_stderr_json(&error);
                     registry.shutdown().await;
                     return 1;
                 }
@@ -154,7 +184,7 @@ pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> 
             match registry.cancel(&job_id).await {
                 Ok(result) => result,
                 Err(error) => {
-                    emit_stderr_error(&error);
+                    emit_stderr_json(&error);
                     registry.shutdown().await;
                     return 1;
                 }
@@ -164,6 +194,14 @@ pub async fn execute(args: RunArgs, cancel_signal: impl Future<Output = ()>) -> 
 
     registry.shutdown().await;
     emit_final_output(args.output, &result)
+}
+
+fn interrupted_before_submit() -> u8 {
+    emit_stderr_json(&BridgeError::new(
+        ErrorCode::Interrupted,
+        "run interrupted before job acceptance",
+    ));
+    1
 }
 
 async fn read_stdin_prompt(max_prompt_bytes: usize) -> Result<String, BridgeError> {
@@ -210,56 +248,48 @@ fn emit_final_output(format: OutputFormat, result: &FinalResult) -> u8 {
         && result.delivery_error.is_none()
         && result.report_error.is_none();
 
-    match format {
-        OutputFormat::Json => match serde_json::to_string_pretty(result) {
-            Ok(json) => {
-                println!("{json}");
-                u8::from(!ok)
-            }
-            Err(error) => {
-                emit_stderr_error(&BridgeError::internal(format!(
-                    "serialize FinalResult: {error}"
-                )));
-                1
-            }
-        },
-        OutputFormat::Text => {
-            if ok {
-                let text = result.worker_final_output.as_deref().unwrap_or("");
-                if !text.is_empty() {
-                    let mut stdout = std::io::stdout().lock();
-                    let _ = stdout.write_all(text.as_bytes());
-                    if !text.ends_with('\n') {
-                        let _ = stdout.write_all(b"\n");
-                    }
-                    let _ = stdout.flush();
-                }
-                if !result.output_complete {
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({
-                            "warning": "output_complete is false",
-                            "redacted": result.redacted
-                        })
-                    );
-                }
-                0
-            } else {
-                match serde_json::to_string(result) {
-                    Ok(json) => eprintln!("{json}"),
-                    Err(error) => emit_stderr_error(&BridgeError::internal(format!(
-                        "serialize FinalResult: {error}"
-                    ))),
-                }
-                1
-            }
-        }
+    if format == OutputFormat::Text && !ok {
+        emit_stderr_json(result);
+        return 1;
     }
+
+    let mut stdout = std::io::stdout().lock();
+    let written = match format {
+        OutputFormat::Json => serde_json::to_writer_pretty(&mut stdout, result)
+            .map_err(std::io::Error::from)
+            .and_then(|()| writeln!(stdout)),
+        OutputFormat::Text => {
+            let text = result.worker_final_output.as_deref().unwrap_or("");
+            stdout.write_all(text.as_bytes()).and_then(|()| {
+                if text.is_empty() || text.ends_with('\n') {
+                    Ok(())
+                } else {
+                    writeln!(stdout)
+                }
+            })
+        }
+    };
+    if written.and_then(|()| stdout.flush()).is_err() {
+        // Delivery is a CLI failure, not a new worker terminal state or MCP error.
+        emit_stderr_json(&serde_json::json!({
+            "code": "OUTPUT_WRITE_FAILED",
+            "message": "could not deliver run output to stdout"
+        }));
+        return 1;
+    }
+    if format == OutputFormat::Text && !result.output_complete {
+        emit_stderr_json(&serde_json::json!({
+            "warning": "output_complete is false",
+            "redacted": result.redacted
+        }));
+    }
+    u8::from(!ok)
 }
 
-fn emit_stderr_error(error: &BridgeError) {
-    match serde_json::to_string(error) {
-        Ok(json) => eprintln!("{json}"),
-        Err(_) => eprintln!("{error}"),
+fn emit_stderr_json(value: &impl serde::Serialize) {
+    // Diagnostics are best effort: stderr may share the broken stdout pipe.
+    let mut stderr = std::io::stderr().lock();
+    if serde_json::to_writer(&mut stderr, value).is_ok() {
+        let _ = writeln!(stderr);
     }
 }

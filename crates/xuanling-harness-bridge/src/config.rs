@@ -10,10 +10,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::adapters::{self, Adapter, NativeSessionPolicy};
-use crate::error::BridgeError;
+use crate::error::{BridgeError, ErrorCode};
 use crate::redact::Redactor;
 use crate::report::ReportDirectory;
 
@@ -228,6 +229,24 @@ impl BridgeConfig {
                 workers.insert(id.to_string(), worker);
             }
         }
+        // Both configuration syntaxes resolve here, before doctor or startup
+        // can probe an executable. Validate names, not ambient key presence.
+        for (id, worker) in &workers {
+            if let WorkerConfig::Codex(config) = worker
+                && let Some(key) = &config.api_key_env
+            {
+                for (list, names) in [
+                    ("env_allowlist", &self.env_allowlist),
+                    ("secret_env", &self.secret_env),
+                ] {
+                    if !names.contains(key) {
+                        return Err(BridgeError::config(format!(
+                            "worker {id}: api_key_env must be listed in {list}"
+                        )));
+                    }
+                }
+            }
+        }
         Ok(workers)
     }
 }
@@ -394,6 +413,19 @@ impl RuntimeConfig {
     /// Load and validate configuration. A missing path yields an adapter-less
     /// instance that still answers `harness_health`.
     pub async fn load(path: Option<&Path>) -> Result<Self, BridgeError> {
+        Self::load_cancellable(path, &CancellationToken::new()).await
+    }
+
+    pub(crate) async fn load_cancellable(
+        path: Option<&Path>,
+        cancel: &CancellationToken,
+    ) -> Result<Self, BridgeError> {
+        if cancel.is_cancelled() {
+            return Err(BridgeError::new(
+                ErrorCode::Interrupted,
+                "configuration load interrupted",
+            ));
+        }
         let raw = match path {
             Some(path) => read_config(path)?,
             None => BridgeConfig::default(),
@@ -401,12 +433,20 @@ impl RuntimeConfig {
         let paths = raw.validate_paths_and_limits()?;
         let mut adapters = BTreeMap::new();
         for (id, mut worker) in raw.worker_configs()? {
-            let context =
-                |err: BridgeError| BridgeError::config(format!("worker {id}: {}", err.message));
+            let context = |err: BridgeError| {
+                // Preserve the normal startup contract, but never relabel a
+                // failed cleanup as a config error while cancelling a probe.
+                let code = if cancel.is_cancelled() {
+                    err.code
+                } else {
+                    ErrorCode::ConfigInvalid
+                };
+                BridgeError::new(code, format!("worker {id}: {}", err.message))
+            };
             let pinned = worker.version().is_some();
             if !pinned {
                 worker.set_version(
-                    crate::doctor::probe_version(&worker)
+                    crate::doctor::probe_version(&worker, cancel)
                         .await
                         .map_err(context)?,
                 );
@@ -421,7 +461,7 @@ impl RuntimeConfig {
                         && adapter.needs_scratch(multi)
                 })
             {
-                let detected = crate::doctor::probe_version(&worker)
+                let detected = crate::doctor::probe_version(&worker, cancel)
                     .await
                     .map_err(context)?;
                 if detected != adapter.version() {

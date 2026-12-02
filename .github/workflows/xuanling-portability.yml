@@ -66,6 +66,8 @@ jobs:
         run: cargo test -p xuanling-harness-bridge --lib
       - name: cargo test (harness bridge contract)
         run: cargo test -p xuanling-harness-bridge --test contract
+      - name: cargo test (harness bridge one-shot CLI)
+        run: cargo test -p xuanling-harness-bridge --test cli_run
       - name: cargo test (harness bridge protocol)
         run: cargo test -p xuanling-harness-bridge --test protocol
       - name: cargo test (harness bridge lifecycle)

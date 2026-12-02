@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 use xuanling_toolkit::process::containment::{self, ProcessTree};
 
 use crate::adapters::{self, require_absolute_file};
@@ -18,7 +19,14 @@ use crate::error::{BridgeError, ErrorCode};
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_VERSION_BYTES: u64 = 4096;
 
-pub(crate) async fn probe_version(worker: &WorkerConfig) -> Result<String, BridgeError> {
+pub(crate) async fn probe_version(
+    worker: &WorkerConfig,
+    cancel: &CancellationToken,
+) -> Result<String, BridgeError> {
+    let interrupted = || BridgeError::new(ErrorCode::Interrupted, "version probe interrupted");
+    if cancel.is_cancelled() {
+        return Err(interrupted());
+    }
     let program = match worker {
         WorkerConfig::Codex(config) => &config.program,
         WorkerConfig::Claude(config) => &config.program,
@@ -64,7 +72,7 @@ pub(crate) async fn probe_version(worker: &WorkerConfig) -> Result<String, Bridg
         .expect("version probe stdout is piped")
         .take(MAX_VERSION_BYTES + 1);
     let mut bytes = Vec::new();
-    let output = tokio::time::timeout(PROBE_TIMEOUT, async {
+    let read_version = async {
         stdout
             .read_to_end(&mut bytes)
             .await
@@ -88,23 +96,24 @@ pub(crate) async fn probe_version(worker: &WorkerConfig) -> Result<String, Bridg
             .and_then(version_token)
             .map(str::to_string)
             .ok_or_else(|| BridgeError::config("--version did not report a semantic version"))
-    })
-    .await;
+    };
+    let output = tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(interrupted()),
+        timed = tokio::time::timeout(PROBE_TIMEOUT, read_version) => timed.unwrap_or_else(|_| {
+            Err(BridgeError::new(ErrorCode::DeadlineExceeded, "--version timed out"))
+        }),
+    };
     drop(stdout);
     let _ = tree.terminate();
-    let _ = tokio::time::timeout(cleanup::CLEANUP_TIMEOUT, child.wait()).await;
-    if !cleanup::confirm(&tree).await {
+    let reaped = tokio::time::timeout(cleanup::CLEANUP_TIMEOUT, child.wait()).await;
+    if !cleanup::confirm(&tree).await || !matches!(reaped, Ok(Ok(_))) {
         return Err(BridgeError::new(
             ErrorCode::CleanupUnconfirmed,
             "version probe cleanup could not be confirmed",
         ));
     }
-    output.unwrap_or_else(|_| {
-        Err(BridgeError::new(
-            ErrorCode::DeadlineExceeded,
-            "--version timed out",
-        ))
-    })
+    output
 }
 
 /// Extract the same version token from a configuration pin or a CLI banner.
@@ -204,9 +213,10 @@ pub async fn inspect(path: &Path) -> DoctorReport {
             )
         })
         .collect();
+    let cancel = CancellationToken::new();
     for (id, worker) in &mut workers {
         let mut check = WorkerCheck::default();
-        match probe_version(worker).await {
+        match probe_version(worker, &cancel).await {
             Ok(version) => {
                 check.version_matches = worker
                     .version()

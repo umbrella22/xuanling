@@ -78,11 +78,13 @@ with `{"job_id":"<original_job_id>","receipt_only":true}` if health advertises
 `finish_receipt_only`. The default finish still returns the full answer.
 See the [multi-turn workflow](../README.md#multi-turn-workflow).
 
-## One-shot async dispatch (all harnesses)
+## One-shot dispatch from a host background task
 
 When you only need a single long-thinking turn and want to avoid foreground MCP
-`wait_ms` polling, launch `harness-bridge run` as a background shell task and
-let your host wake the conversation when the process exits:
+`wait_ms` polling, launch `harness-bridge run` as a background shell task.
+Automatic wake-up requires the host to notify its controller when that task
+exits. Without that host feature, collect the exit status and output yourself;
+Bridge settles the turn and exits, but does not wake the conversation.
 
 ```sh
 harness-bridge run \
@@ -95,10 +97,12 @@ EOF
 ```
 
 `harness-bridge run` has no default task deadline, enforces the same fixed-argv,
-containment and redaction rules as MCP mode, cancels the worker cleanly on
-`SIGINT`/`SIGTERM`, and prints the `FinalResult` JSON on exit (`0` completed,
-`1` worker failure/cancel, `2` preflight config/input error). For multi-turn
-conversations that also avoid foreground polling, keep one liaison subagent
+containment and redaction rules as MCP mode, and prints the `FinalResult` JSON
+for an accepted job. Exit `0` means completion and successful delivery;
+`1` indicates terminal failure, interruption or failed output delivery;
+`2` indicates a startup, input or admission error. An interruption before job
+acceptance has no `FinalResult`. For multi-turn conversations that also
+avoid foreground polling, keep one liaison subagent
 attached to a single `harness-bridge` MCP connection and omit `wait_ms` on
 `harness_wait`.
 

@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
-def responses(text, serial):
+def responses(text, serial, model):
     part = {"type": "output_text", "text": text, "annotations": [], "logprobs": []}
     msg = {
         "id": f"msg_{serial}",
@@ -34,7 +34,7 @@ def responses(text, serial):
         "id": f"resp_{serial}",
         "object": "response",
         "created_at": 1,
-        "model": "gpt-5.4",
+        "model": model,
         "output": [msg],
         "status": "completed",
         "usage": {
@@ -143,6 +143,57 @@ def messages(text, serial, model):
     ]
 
 
+class CustomRouteProbe:
+    """Identify the intended task by its input, independently of how it was routed."""
+
+    def __init__(self):
+        self.nonce = uuid.uuid4().hex
+        self.catalog_instruction = f"Use the fixture catalog {uuid.uuid4().hex}."
+        self.observations = {"first": [], "resume": []}
+        self.lock = threading.Lock()
+
+    def observe(self, path, body, custom_auth):
+        items = body.get("input", body.get("messages", []))
+        inputs = json.dumps([
+            m.get("content") for m in items
+            if isinstance(m, dict) and m.get("role") == "user"
+        ])
+        # Resume may contain both prompts. The independent reviewer receives
+        # only FIRST_<nonce>, never the TASK or FOLLOW input marker.
+        if f"FOLLOW_{self.nonce}" in inputs:
+            turn = "resume"
+        elif f"TASK_{self.nonce}" in inputs:
+            turn = "first"
+        else:
+            return
+        # Codex 0.173.0 sends catalog base_instructions as developer input.
+        # A copy in a user prompt or in assistant history is not evidence.
+        instructions = [body.get("instructions")] + [
+            m.get("content") for m in items
+            if isinstance(m, dict) and m.get("role") in ("developer", "system")
+        ]
+        checks = {
+            "endpoint": path == "/custom/v1/responses",
+            "model": body.get("model") == "fixture-custom-model",
+            "auth": custom_auth,
+            "catalog": self.catalog_instruction in json.dumps(instructions),
+        }
+        # Keep only failed check names. Never retain headers or request bodies.
+        with self.lock:
+            self.observations[turn].append({k for k, ok in checks.items() if not ok})
+
+    def verify(self):
+        failures = []
+        with self.lock:
+            for turn, requests in self.observations.items():
+                if not requests:
+                    failures.append(f"{turn}: no matching request")
+                elif missing := set.union(*requests):
+                    failures.append(f"{turn}: {', '.join(sorted(missing))}")
+        assert not failures, "code-custom route mismatch: " + "; ".join(failures)
+        print("code-custom first and resume: endpoint, model, auth, catalog verified", flush=True)
+
+
 class Provider(BaseHTTPRequestHandler):
     serial = 0
 
@@ -180,15 +231,14 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         model = body.get("model", "fixture")
-        if model == "fixture-custom-model":
-            assert (
-                self.headers.get("authorization") == "Bearer fixture-custom-key"
-            ), f"missing custom auth header: {self.headers.get('authorization')!r}"
+        self.server.custom_route.observe(
+            self.path, body, self.headers.get("authorization") == "Bearer fixture-custom-key"
+        )
         Provider.serial += 1
         serial = Provider.serial
         text = self.reply_text(body)
         if self.path.endswith("/responses"):
-            events = responses(text, serial)
+            events = responses(text, serial, model)
         elif self.path.endswith("/messages"):
             events = messages(text, serial, model)
         elif self.path.endswith("/chat/completions"):
@@ -306,7 +356,7 @@ def sandbox(root):
     return ["/usr/bin/sandbox-exec", "-p", policy]
 
 
-def check_native(root, url, args):
+def check_native(root, url, args, custom_route):
     def open_bridge(root, config, env):
         return subprocess.Popen(
             [*sandbox(root), str(args.bridge.resolve()), "--config", str(config)],
@@ -347,7 +397,7 @@ def check_native(root, url, args):
                         "visibility": "list",
                         "supported_in_api": True,
                         "priority": 1,
-                        "base_instructions": "You are a test model.",
+                        "base_instructions": custom_route.catalog_instruction,
                         "default_reasoning_level": "medium",
                         "supported_reasoning_levels": [
                             {"effort": "medium", "description": "m"}
@@ -394,7 +444,7 @@ def check_native(root, url, args):
         "sandbox": "read-only",
         "ignore_user_config": True,
         "model": "fixture-custom-model",
-        "api_base_url": url + "/v1",
+        "api_base_url": url + "/custom/v1",
         "api_key_env": "BRIDGE_CUSTOM_CODEX_KEY",
         "model_catalog_json": str(catalog.resolve()),
     }
@@ -412,7 +462,7 @@ def check_native(root, url, args):
                 ],
                 "workers": {
                     "code": codex,
-                    "code-custom": codex_custom,
+                    "code-custom": codex if args.negative_control else codex_custom,
                     "seek": {"kind": "dsh", "program": str(args.dsh.resolve())},
                     "z": {
                         "kind": "zcode",
@@ -525,7 +575,7 @@ def check_native(root, url, args):
             ("seek", "z"),
             ("z", "code"),
         ]:
-            nonce = uuid.uuid4().hex
+            nonce = custom_route.nonce if worker == "code-custom" else uuid.uuid4().hex
             expected_first, expected_second = f"FIRST_{nonce}", f"SECOND_{nonce}"
             job = submit(worker, worker + "-multi", True, True, f"TASK_{nonce}")
             first = wait(job)
@@ -557,7 +607,7 @@ def check_native(root, url, args):
             follow = {
                 "job_id": job,
                 "request_id": "next",
-                "prompt": "Fixture second prompt",
+                "prompt": f"Fixture second prompt FOLLOW_{nonce}",
                 "deadline_ms": 25000,
             }
             next_turn = client.call("harness_continue", follow)
@@ -569,6 +619,8 @@ def check_native(root, url, args):
                 and second["turn_result"]["worker_output"] == expected_second
             ), (worker, second)
             assert expected_first not in json.dumps(second)
+            if worker == "code-custom":
+                custom_route.verify()
             receipt = client.call(
                 "harness_finish", {"job_id": job, "receipt_only": True}
             )
@@ -712,15 +764,21 @@ def main():
             "/Applications/ZCode.app/Contents/Resources/config/provider/zcode-builtin.json"
         ),
     )
+    parser.add_argument(
+        "--negative-control", action="store_true",
+        help="deliberately misroute code-custom to the default worker; qualification must fail",
+    )
     args = parser.parse_args()
     if not __debug__ or (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         parser.error("requires macOS arm64 and Python assertions enabled")
-    for name, path in vars(args).items():
+    for name in ("bridge", "codex", "node", "dsh", "zcode_script", "zcode_builtin"):
+        path = getattr(args, name)
         if not path or not Path(path).is_file():
             parser.error(f"missing --{name.replace('_', '-')}")
     # Keep CLI shim names intact: these may dispatch on argv[0].
     args.codex, args.node = (os.path.abspath(p) for p in (args.codex, args.node))
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        server.custom_route = CustomRouteProbe()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with tempfile.TemporaryDirectory(prefix="xl-bridge-native-") as directory:
@@ -728,6 +786,7 @@ def main():
                     Path(directory).resolve(),
                     f"http://127.0.0.1:{server.server_port}",
                     args,
+                    server.custom_route,
                 )
         finally:
             server.shutdown()

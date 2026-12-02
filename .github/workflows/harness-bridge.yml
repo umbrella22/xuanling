@@ -63,6 +63,8 @@ jobs:
         run: cargo test -p xuanling-harness-bridge --lib
       - name: cargo test (contract)
         run: cargo test -p xuanling-harness-bridge --test contract
+      - name: cargo test (one-shot CLI)
+        run: cargo test -p xuanling-harness-bridge --test cli_run
       - name: cargo test (native session policy)
         run: cargo test -p xuanling-harness-bridge --test native_sessions
       - name: cargo test (protocol)

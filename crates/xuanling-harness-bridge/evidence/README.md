@@ -14,7 +14,7 @@ returned by the fixture provider is synthetic; it is not a cost measurement.
 | Surface | Recorded result | What remains unverified |
 | --- | --- | --- |
 | Shared stdio protocol | [Receipt-only settlement and deterministic suites](2026-12-02-stdio-finish.txt) | How a host projects the two MCP representations into model context |
-| macOS arm64 native workers | [Codex 0.172.0, DSH 0.2.2-rc.5, ZCode 0.18.3](2026-12-02-native-workers.txt); [Codex 0.173.0 + custom provider + `run`](2026-12-02-codex-0.173.0-native-workers.txt) | Real-provider behavior and other versions/targets |
+| macOS arm64 native workers | [Codex 0.172.0, DSH 0.2.2-rc.5, ZCode 0.18.3](2026-12-02-native-workers.txt); [Codex 0.173.0 + `run`](2026-12-02-codex-0.173.0-native-workers.txt); [per-turn custom provider verification and wrong-route control](2026-12-02-cli-and-provider-qualification.txt) | Real-provider behavior and other versions/targets |
 | Native controllers | [Codex 0.171.0 loopback](2026-11-24-codex-controller.txt); [Antigravity attempt](2026-11-24-antigravity-attempt.txt) stopped before its first tool call | Independent signed-in Antigravity journey and controller usage |
 | Linux x64 GNU / Windows x64 MSVC | All-targets cross-check from macOS | Native worker isolation, continuation and cleanup on each OS |
 
@@ -34,6 +34,18 @@ control are restricted to loopback networking and writes under the test root.
 It checks single-turn cleanup, private session storage, cross-review at capacity
 one, resumption of the original answer, compact/full settlement, terminal
 reports and the behavior of orderly shutdown and forced termination.
+
+For the custom Codex worker, the loopback server identifies the first prompt
+and the follow-up by fresh task markers. On **both** turns it must receive the
+custom Responses endpoint, configured model, synthetic bearer key and an
+instruction unique to the fixture model catalog. A reviewer's request does
+not count. No header values or request bodies are included in the receipt.
+
+To check the oracle itself, run
+`python3 scripts/harness-bridge/qualify-native-macos.py --negative-control`.
+This deliberately routes the custom task to the default worker. The expected
+result is exit `1` with `code-custom route mismatch` for both `first` and
+`resume`; a launch failure or timeout is not a successful negative control.
 
 For an unlisted tuple, run the probe first on a disposable candidate build
 with only the exact candidate rows added to the existing matrix. Promote only matching OS/arch/CLI/mode rows

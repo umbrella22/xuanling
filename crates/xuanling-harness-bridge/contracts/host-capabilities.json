@@ -211,6 +211,24 @@
           "binary_sha256": "a3a4ded1c6af501e505f4acd092b078fc1c8a59d6e2bbcc064caf55e823c5040",
           "probe_sha256": "80cbe6f7fbddc929e00b9d96f828820638f25e836660c37123ba769bdbf5aedf"
         }
+      },
+      {
+        "status": "passed",
+        "workers": {
+          "codex": "0.173.0",
+          "dsh": "0.2.2-rc.5",
+          "zcode": "0.18.3"
+        },
+        "receipt": {
+          "file": "../evidence/2026-12-02-cli-and-provider-qualification.txt",
+          "sha256": "6a3a99ac75544f2f2550da8ebf8b217fd96aad9f28939c993e32b88aca476cfe",
+          "date": "2026-12-02",
+          "platform": "macos-aarch64",
+          "base_revision": "f801afaf48e6a9a6507a1224d7fd5d82edbd5d73",
+          "bridge_version": "0.12.0",
+          "binary_sha256": "66aae5833025ae37c16dc3809914bcad2140d17a52bed5013e60f5814fe0b5c6",
+          "probe_sha256": "6fbdc619049125b50a4e83f427c0885fe370b86713748e5ce3ee738f349596f6"
+        }
       }
     ]
   }

@@ -44,11 +44,19 @@ Use `--prompt`, `--task-file`, or `--prompt-stdin`. `--workspace` may be
 omitted when the configuration defines a single workspace. `--output json`
 (default) prints the `FinalResult` JSON to stdout on both completion (exit `0`)
 and terminal failure/cancellation (exit `1`); `--output text` prints only
-`worker_final_output` to stdout on success. Startup, input, or admission errors
-print a `BridgeError` JSON object to stderr and exit `2`. `SIGINT`/`SIGTERM`
-cancels the active worker and confirms cleanup before exiting `1`. Any harness
-that can launch a background shell task and wake the controller when it exits
-can run `harness-bridge run` without foreground `wait_ms` loops.
+`worker_final_output` to stdout on success. If writing or flushing stdout fails,
+either format exits `1` and reports `OUTPUT_WRITE_FAILED` on writable stderr
+without copying the answer there. Startup, argument, input and admission errors
+print a `BridgeError` JSON object to stderr and exit `2`; malformed `run`
+arguments use `INVALID_REQUEST` without echoing values.
+
+On interruption (Ctrl-C, or SIGTERM on Unix), an accepted job is cancelled
+through the worker supervisor. Before acceptance, Bridge terminates and reaps
+any active version probe and checks its process tree. It exits `1` with
+`INTERRUPTED` on stderr (or `CLEANUP_UNCONFIRMED` if cleanup cannot be
+confirmed); there is no job or `FinalResult` in this case. A host with background
+task completion notifications can use the process exit to wake its controller.
+Bridge itself does not send that notification.
 
 `--config` is optional for MCP mode. Without it the instance starts with no adapters and
 still answers `harness_health`; every `harness_submit` then fails with
@@ -183,8 +191,11 @@ Field notes:
   set `api_key_env` (a valid ASCII env-var name; requires `api_base_url` and is
   mutually exclusive with `profile`) plus an absolute `model_catalog_json` file
   path when the custom provider needs explicit model metadata in isolated mode.
-  `api_key_env` must still be listed in `env_allowlist` and `secret_env`; the
-  bridge forwards the validated `model_catalog_json` path without reading it.
+  Both `env_allowlist` and `secret_env` must explicitly list the `api_key_env`
+  name. Doctor and startup reject a missing declaration with `CONFIG_INVALID`.
+  An absent value is reported by doctor as `present: false`; the name check
+  does not authenticate the worker. Bridge forwards the validated
+  `model_catalog_json` path without reading it.
 - `version` accepts a bare token or a CLI banner such as `codex-cli 0.172.0`.
   A leading `v` is stripped and prerelease suffixes are preserved.
   Restart the Bridge after changing a worker executable. For ZCode, the version

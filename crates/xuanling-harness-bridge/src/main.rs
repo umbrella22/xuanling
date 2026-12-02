@@ -1,14 +1,14 @@
-//! Stdio entry point. Only MCP framing reaches stdout; diagnostics go to stderr
-//! and never include worker output, environment values or secret material.
+//! MCP stdio server, configuration doctor and one-shot CLI entry point.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use rmcp::ServiceExt;
 
 use xuanling_harness_bridge::config::RuntimeConfig;
+use xuanling_harness_bridge::error::BridgeError;
 use xuanling_harness_bridge::jobs::Registry;
 use xuanling_harness_bridge::mcp::BridgeServer;
 
@@ -44,7 +44,28 @@ fn main() -> ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
         .init();
 
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // Ask clap which subcommand it reached (a root --config value can
+        // itself be "run"). Never execute partial matches or echo their values.
+        Err(error)
+            if error.use_stderr()
+                && Cli::command()
+                    .ignore_errors(true)
+                    .try_get_matches()
+                    .is_ok_and(|m| m.subcommand_name() == Some("run")) =>
+        {
+            let reason = error.kind().as_str().unwrap_or("invalid arguments");
+            eprintln!(
+                "{}",
+                serde_json::json!(BridgeError::invalid_request(format!(
+                    "{reason}; see 'harness-bridge run --help'"
+                )))
+            );
+            return ExitCode::from(2);
+        }
+        Err(error) => error.exit(),
+    };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -56,24 +77,28 @@ fn main() -> ExitCode {
         }
     };
 
+    if let Some(CliCommand::Run(args)) = cli.command {
+        let code = runtime.block_on(xuanling_harness_bridge::run::execute(
+            args,
+            shutdown_signal(),
+        ));
+        // Tokio stdin may still have a blocking OS read after preflight was
+        // interrupted. The one-shot process must not wait for the sender's EOF;
+        // execute has already settled any worker/probe it started.
+        runtime.shutdown_background();
+        return ExitCode::from(code);
+    }
     let code = runtime.block_on(async move {
-        if let Some(command) = cli.command {
-            match command {
-                CliCommand::Doctor { config } => {
-                    let report = xuanling_harness_bridge::doctor::inspect(&config).await;
-                    match serde_json::to_string_pretty(&report) {
-                        Ok(json) => println!("{json}"),
-                        Err(error) => {
-                            eprintln!("harness-bridge doctor: {error}");
-                            return 2;
-                        }
-                    }
-                    return u8::from(!report.ok);
-                }
-                CliCommand::Run(args) => {
-                    return xuanling_harness_bridge::run::execute(args, shutdown_signal()).await;
+        if let Some(CliCommand::Doctor { config }) = cli.command {
+            let report = xuanling_harness_bridge::doctor::inspect(&config).await;
+            match serde_json::to_string_pretty(&report) {
+                Ok(json) => println!("{json}"),
+                Err(error) => {
+                    eprintln!("harness-bridge doctor: {error}");
+                    return 2;
                 }
             }
+            return u8::from(!report.ok);
         }
         let config = match RuntimeConfig::load(cli.config.as_deref()).await {
             Ok(config) => config,

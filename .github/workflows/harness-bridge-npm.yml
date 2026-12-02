@@ -77,7 +77,7 @@ jobs:
           node-version: "24"
       - run: npm install --global npm@11.6.2
       - name: Run deterministic Bridge contracts on the native runner
-        run: cargo test --locked -p xuanling-harness-bridge --lib --test contract --test native_sessions --test protocol --test lifecycle --test report --test host_protocol
+        run: cargo test --locked -p xuanling-harness-bridge --lib --test cli_run --test contract --test native_sessions --test protocol --test lifecycle --test report --test host_protocol
       - run: cargo build --locked --release --target ${{ matrix.rust_target }} -p xuanling-harness-bridge --bin harness-bridge
       - name: Package the native executable and its dependency notices
         run: |

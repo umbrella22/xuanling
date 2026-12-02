@@ -1,0 +1,41 @@
+Local Bridge qualification, 2026-12-02 (+08:00), macos-aarch64.
+Bridge 0.12.0 working-tree build; host-capabilities.json records the exact git base, binary and qualification script SHA-256.
+Worker CLIs: Codex 0.173.0, DSH 0.2.2-rc.5, ZCode 0.18.3.
+Isolated homes, synthetic credentials, loopback only; no signed-in controller or remote provider.
+
+Negative control: python3 scripts/harness-bridge/qualify-native-macos.py --negative-control
+Both turns produced their expected answer/history on the wrong route. The provider-side gate rejected them (exit 1):
+AssertionError: code-custom route mismatch: first: auth, catalog, endpoint, model; resume: auth, catalog, endpoint, model
+
+Positive control: python3 scripts/harness-bridge/qualify-native-macos.py (3 consecutive exits 0)
+Selected output from each run; usage counts from the synthetic provider are not cost measurements.
+
+Run 1:
+positive MCP child canary started
+code-custom first and resume: endpoint, model, auth, catalog verified
+harness-bridge run one-shot loopback passed
+DSH question envelope suspended; finish rejected; follow-up answered
+orderly shutdown cleaned a suspended native Job
+SIGKILL left isolated scratch; fresh bridge rejected the old Job
+
+Run 2:
+positive MCP child canary started
+code-custom first and resume: endpoint, model, auth, catalog verified
+harness-bridge run one-shot loopback passed
+DSH question envelope suspended; finish rejected; follow-up answered
+orderly shutdown cleaned a suspended native Job
+SIGKILL left isolated scratch; fresh bridge rejected the old Job
+
+Run 3:
+positive MCP child canary started
+code-custom first and resume: endpoint, model, auth, catalog verified
+harness-bridge run one-shot loopback passed
+DSH question envelope suspended; finish rejected; follow-up answered
+orderly shutdown cleaned a suspended native Job
+SIGKILL left isolated scratch; fresh bridge rejected the old Job
+
+Deterministic CLI and Bridge gates (separate from worker qualification):
+cargo test --offline --locked -p xuanling-harness-bridge --lib --test cli_run --test contract --test host_protocol --test lifecycle --test native_sessions --test protocol --test report
+104 passed, 0 failed, 0 ignored. cli_run (15), lifecycle (13) and protocol (13) passed three consecutive times.
+Covered pre-acceptance probe-tree cancellation and blocked stdin, accepted-worker cancellation, broken stdout in both formats, separate key forwarding/redaction declarations, and structured run argument errors.
+Linux x64 GNU and Windows x64 MSVC: cargo check --offline --locked -p xuanling-harness-bridge --all-targets --target <triple> only; no native execution or change to isolation admission.

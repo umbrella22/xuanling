@@ -658,75 +658,53 @@ mod tests {
         let task = sample_task(temp.path());
         let scratch = temp.path().join("scratch");
         std::fs::create_dir(&scratch).expect("scratch");
-        let turn1 = adapter
-            .plan_turn(
-                &task,
-                &TurnContext {
-                    continuable: true,
-                    resume_id: None,
-                    scratch_dir: Some(&scratch),
-                },
-            )
-            .expect("turn 1 plan");
-        assert!(
-            turn1
-                .args
-                .windows(2)
-                .any(|w| w == ["-c", "model_provider=\"bridge_custom\""])
-        );
-        assert!(turn1.args.windows(2).any(|w| w
-            == [
-                "-c",
-                "model_providers.bridge_custom.base_url=\"http://127.0.0.1:8080/v1\""
-            ]));
-        assert!(turn1.args.windows(2).any(|w| w
-            == [
-                "-c",
-                "model_providers.bridge_custom.env_key=\"BRIDGE_CUSTOM_KEY\""
-            ]));
         let catalog_arg = format!(
             "model_catalog_json={}",
             serde_json::to_string(catalog.to_str().unwrap()).unwrap()
         );
-        assert!(
-            turn1
-                .args
-                .windows(2)
-                .any(|w| w == ["-c", catalog_arg.as_str()])
-        );
-        assert!(!turn1.args.iter().any(|a| a.starts_with("openai_base_url=")));
-        assert!(!turn1.env.contains_key("BRIDGE_CUSTOM_KEY"));
-
-        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            let resume_id = NativeSessionId::parse("00000000-0000-4000-8000-000000000001").unwrap();
-            let turn2 = adapter
-                .plan_turn(
-                    &task,
-                    &TurnContext {
-                        continuable: true,
-                        resume_id: Some(&resume_id),
-                        scratch_dir: Some(&scratch),
-                    },
-                )
-                .expect("turn 2 plan");
-            assert!(
-                turn2
-                    .args
-                    .windows(2)
-                    .any(|w| w == ["-c", "model_provider=\"bridge_custom\""])
+        let assert_provider = |plan: &CommandPlan| {
+            for (flag, value) in [
+                ("-m", "gpt-6.2-astra"),
+                ("-c", r#"model_provider="bridge_custom""#),
+                (
+                    "-c",
+                    r#"model_providers.bridge_custom.base_url="http://127.0.0.1:8080/v1""#,
+                ),
+                (
+                    "-c",
+                    r#"model_providers.bridge_custom.env_key="BRIDGE_CUSTOM_KEY""#,
+                ),
+                ("-c", catalog_arg.as_str()),
+            ] {
+                assert!(plan.args.windows(2).any(|w| w == [flag, value]), "{value}");
+            }
+            assert!(!plan.args.iter().any(|a| a.starts_with("openai_base_url=")));
+            assert!(!plan.env.contains_key("BRIDGE_CUSTOM_KEY"));
+        };
+        // The ordinary ephemeral argv contract applies even without native resume.
+        assert_provider(&adapter.plan(&task).expect("single-turn argv"));
+        let resume_id = NativeSessionId::parse("00000000-0000-4000-8000-000000000001").unwrap();
+        for resume in [None, Some(&resume_id)] {
+            let plan = adapter.plan_turn(
+                &task,
+                &TurnContext {
+                    continuable: true,
+                    resume_id: resume,
+                    scratch_dir: Some(&scratch),
+                },
             );
-            assert!(
-                turn2
-                    .args
-                    .windows(2)
-                    .any(|w| w == ["-c", catalog_arg.as_str()])
-            );
-            assert!(
-                turn2
-                    .args
-                    .windows(2)
-                    .any(|w| w == ["resume", "00000000-0000-4000-8000-000000000001"])
-            );
+            if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                let plan = plan.expect("qualified continuable turn");
+                assert_provider(&plan);
+                if let Some(id) = resume {
+                    assert!(plan.args.windows(2).any(|w| w == ["resume", id.as_str()]));
+                }
+            } else {
+                assert_eq!(
+                    plan.unwrap_err().code,
+                    ErrorCode::NativeSessionPersistenceUnsupported
+                );
+            }
         }
 
         // Backward compatibility: api_base_url without api_key_env still uses openai_base_url.
