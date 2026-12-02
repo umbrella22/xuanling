@@ -22,6 +22,18 @@ import { edgeTypes, nodeTypes } from './canvas-renderers.tsx'
 export const PALETTE_DRAG_TYPE = 'application/x-xuanling-blueprint-node'
 export const RECONNECT_ANCHOR_RADIUS = 24
 
+const miniMapKindColors: Record<string, string> = {
+  input: '#94a3b8',
+  output: '#22d3ee',
+  agentTask: '#34d399',
+  blueprintCall: '#fb923c',
+  condition: '#fbbf24',
+  humanDecision: '#fb7185',
+  join: '#a78bfa'
+}
+
+const miniMapNodeColor = (node: CanvasNode): string => (node.type === 'blueprint' ? (miniMapKindColors[node.data.kind] ?? '#939aa4') : '#939aa4')
+
 export interface PaletteDragState {
   kind: BuiltinNodeKind
   editor: GraphEditor
@@ -383,7 +395,14 @@ export function CanvasSurface({
               <MiniMap
                 pannable={true}
                 zoomable={true}
-                nodeColor={'var(--bp-muted)'}
+                style={{ width: 148, height: 104 }}
+                bgColor={'var(--bp-raised)'}
+                maskColor={'color-mix(in srgb, var(--bp-bg) 72%, transparent)'}
+                maskStrokeColor={'color-mix(in srgb, var(--bp-muted) 42%, transparent)'}
+                maskStrokeWidth={1}
+                nodeColor={miniMapNodeColor}
+                nodeStrokeWidth={2}
+                nodeBorderRadius={2}
                 nodeClassName={n => (n.type === 'presentationGroup' ? 'bp-minimap-group' : '')}
               />
             )}

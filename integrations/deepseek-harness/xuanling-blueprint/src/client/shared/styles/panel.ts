@@ -445,6 +445,43 @@ export const panelPolishCss = `
 }
 `
 
+const inspectorTabsCss = `
+/* Inspector tabs, blueprint overview card, and compact inspector control scale. */
+.bp-workspace .bp-inspector-head{display:grid;gap:10px;margin:0 0 12px;padding-bottom:10px;box-shadow:inset 0 -.5px 0 var(--dsw-alias-border-l2,color-mix(in srgb,var(--bp-muted) 22%,transparent))}
+.bp-workspace .bp-inspector-head>h2{margin:0}
+.bp-workspace .bp-inspector-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--bp-bg) 55%,var(--bp-raised));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--bp-muted) 24%,transparent)}
+.bp-workspace .bp-inspector button.bp-inspector-tab{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:30px;height:30px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,var(--bp-muted));font-size:12px;font-weight:500;line-height:18px;box-shadow:none}
+.bp-workspace .bp-inspector button.bp-inspector-tab:hover:not(:disabled){color:var(--dsw-alias-label-primary,var(--bp-text));background:color-mix(in srgb,var(--bp-text) 6%,transparent)}
+.bp-workspace .bp-inspector button.bp-inspector-tab[aria-selected=true]{background:var(--dsw-alias-bg-layer-2,var(--bp-raised));color:var(--dsw-alias-label-primary,var(--bp-text));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--bp-muted) 32%,transparent),0 1px 2px #00000024}
+.bp-workspace .bp-inspector-tab-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--bp-accent)}
+.bp-workspace .bp-inspector-tab-dot[data-bp-tab-state=warn]{background:var(--bp-warn,#bd944c)}
+.bp-workspace .bp-inspector-tab-dot[data-bp-tab-state=danger]{background:var(--bp-danger,#c46b6b)}
+.bp-workspace .bp-inspector-tabpanel[hidden]{display:none}
+.bp-workspace .bp-inspector-tabpanel>[data-bp-disclosure]{box-shadow:inset 0 .5px 0 color-mix(in srgb,var(--bp-muted) 22%,transparent);margin-top:8px;padding-top:2px}
+.bp-workspace .bp-inspector-tabpanel>[data-bp-disclosure]:first-child{box-shadow:none;margin-top:0;padding-top:0}
+.bp-workspace .bp-inspector-kind-badge{display:inline-flex;align-items:center;gap:6px;margin:0 0 10px;padding:2px 8px;border-radius:999px;font-size:11px;line-height:16px;background:color-mix(in srgb,var(--bp-kind,var(--bp-muted)) 12%,transparent);color:color-mix(in srgb,var(--bp-kind,var(--bp-muted)) 85%,var(--bp-text))}
+.bp-workspace .bp-inspector-kind-badge::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--bp-kind,var(--bp-muted))}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=input]{--bp-kind:var(--bp-kind-input)}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=output]{--bp-kind:var(--bp-kind-output)}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=agentTask]{--bp-kind:var(--bp-kind-agent-task)}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=blueprintCall]{--bp-kind:var(--bp-kind-blueprint-call)}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=condition]{--bp-kind:var(--bp-kind-condition)}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=humanDecision]{--bp-kind:var(--bp-kind-human-decision)}
+.bp-workspace .bp-inspector-kind-badge[data-bp-kind=join]{--bp-kind:var(--bp-kind-join)}
+.bp-workspace .bp-inspector-empty{display:grid;gap:12px}
+.bp-workspace .bp-inspector-empty>.bp-help{margin:0;font-size:12px}
+.bp-workspace .bp-inspector-overview{display:grid;gap:10px;padding:12px;border-radius:var(--dsw-radius-md,12px);background:color-mix(in srgb,var(--bp-raised) 65%,transparent);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--bp-muted) 24%,transparent)}
+.bp-workspace .bp-inspector-overview>strong{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--bp-muted)}
+.bp-workspace .bp-inspector-overview-stats{display:flex;flex-wrap:wrap;gap:6px}
+.bp-workspace .bp-inspector-overview-stats>span{padding:3px 8px;border-radius:6px;background:color-mix(in srgb,var(--bp-bg) 60%,var(--bp-raised));color:var(--bp-text);font-size:11px;line-height:16px}
+.bp-workspace .bp-inspector-overview-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;box-shadow:inset 0 .5px 0 color-mix(in srgb,var(--bp-muted) 18%,transparent);font-size:11px;color:var(--bp-muted)}
+.bp-workspace .bp-inspector button.bp-inspector-jump{min-height:28px;height:28px;padding:0 10px;border:0;border-radius:6px;background:color-mix(in srgb,var(--bp-accent) 14%,transparent);color:var(--bp-accent);font-size:11px;font-weight:500;line-height:16px}
+.bp-workspace .bp-inspector button.bp-inspector-jump:hover:not(:disabled){background:color-mix(in srgb,var(--bp-accent) 22%,transparent)}
+.bp-workspace .bp-inspector :is(button:not(.bp-inspector-tab):not(.bp-inspector-jump),input:not([type=checkbox]),select){min-height:34px;padding:6px 10px;font-size:13px;line-height:20px;border-radius:var(--dsw-radius-sm,8px)}
+.bp-workspace .bp-inspector .bp-select>button.bp-select-trigger{min-height:34px;height:34px;padding:0 10px;font-size:13px;line-height:20px;border-radius:var(--dsw-radius-sm,8px)}
+.bp-workspace .bp-inspector .bp-port-editor .bp-port-remove{width:34px;height:34px;min-height:34px}
+`
+
 export const panelCss =
   editorAffordanceCss +
   jsonEditorCss +
@@ -454,4 +491,5 @@ export const panelCss =
   resourceLibraryCss +
   styledControlsCss +
   libraryCascadeCss +
-  panelPolishCss
+  panelPolishCss +
+  inspectorTabsCss

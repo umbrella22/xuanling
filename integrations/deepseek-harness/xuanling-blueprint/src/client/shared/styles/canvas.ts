@@ -95,7 +95,9 @@ export const canvasChromeCss = `
 .bp-workspace .react-flow__controls-button:hover:not(:disabled){background:color-mix(in srgb,var(--bp-text) 8%,var(--bp-raised));color:var(--bp-text)}
 .bp-workspace .react-flow__controls-button:active:not(:disabled){transform:scale(.96)}
 .bp-workspace .react-flow__controls-button svg{width:14px;height:14px;max-width:14px;max-height:14px}
-.bp-workspace .react-flow__minimap{--xy-minimap-background-color:var(--bp-raised);--xy-minimap-mask-background-color:color-mix(in srgb,var(--bp-bg) 58%,transparent);--xy-minimap-mask-stroke-color:color-mix(in srgb,var(--bp-muted) 38%,transparent);border-radius:var(--dsw-radius-lg,16px);overflow:hidden;box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--bp-muted) 32%,transparent),0 8px 24px #00000030}
+.bp-workspace .react-flow__minimap{--xy-minimap-background-color:var(--bp-raised);--xy-minimap-mask-background-color:color-mix(in srgb,var(--bp-bg) 72%,transparent);--xy-minimap-mask-stroke-color:color-mix(in srgb,var(--bp-muted) 42%,transparent);border-radius:10px;overflow:hidden;opacity:.88;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3,color-mix(in srgb,var(--bp-muted) 32%,transparent)),0 10px 28px -14px #000000a6;transition:opacity var(--ds-transition-duration-fast,.12s) var(--ds-ease-in-out,ease)}
+.bp-workspace .react-flow__minimap:hover{opacity:1}
+.bp-workspace .react-flow__minimap-mask{stroke:color-mix(in srgb,var(--bp-muted) 42%,transparent);stroke-width:1}
 .bp-workspace .react-flow__minimap-svg{display:block}
 .bp-workspace .react-flow__attribution{right:auto;bottom:0;left:50%;transform:translateX(-50%);margin:0 0 10px;padding:2px 6px;border-radius:6px;background:color-mix(in srgb,var(--bp-bg) 82%,transparent);color:var(--bp-muted);font-size:10px;line-height:15px;opacity:.7;transition:opacity var(--ds-transition-duration-fast,.12s) var(--ds-ease-in-out,ease)}
 .bp-workspace .react-flow__attribution:hover{opacity:1}
@@ -103,7 +105,32 @@ export const canvasChromeCss = `
 .bp-workspace .bp-empty{gap:12px;padding:40px 24px;text-align:center;color:var(--dsw-alias-label-tertiary,var(--bp-muted))}
 .bp-workspace .bp-empty strong{max-width:34ch;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-secondary,var(--bp-muted));text-wrap:balance}
 .bp-workspace .bp-empty p{margin:0;max-width:46ch;color:var(--dsw-alias-label-tertiary,var(--bp-muted));font-size:12px;line-height:18px;text-wrap:pretty}
-@media(prefers-reduced-motion:reduce){.bp-workspace .react-flow__controls-button,.bp-workspace .react-flow__attribution{transition:none}.bp-workspace .react-flow__controls-button:active:not(:disabled){transform:none}}
+@media(prefers-reduced-motion:reduce){.bp-workspace .react-flow__controls-button,.bp-workspace .react-flow__attribution,.bp-workspace .react-flow__minimap{transition:none}.bp-workspace .react-flow__controls-button:active:not(:disabled){transform:none}}
 `
 
-export const canvasCss = collisionControlsCss + presentationCss + interactionCss + compactCss + motionCss + canvasChromeCss
+/** Semantic node colors, kind icons, subtle idle state, and clean edge labels shared with conversation view. */
+export const semanticCanvasCss = `
+.bp-workspace{--bp-kind-input:color-mix(in srgb,#7f90a6 78%,var(--bp-text));--bp-kind-agent-task:color-mix(in srgb,#2f9e6f 78%,var(--bp-text));--bp-kind-output:color-mix(in srgb,#1f8fa6 78%,var(--bp-text));--bp-kind-blueprint-call:color-mix(in srgb,#d97742 78%,var(--bp-text));--bp-kind-condition:color-mix(in srgb,#c58a1e 78%,var(--bp-text));--bp-kind-human-decision:color-mix(in srgb,#d1506b 78%,var(--bp-text));--bp-kind-join:color-mix(in srgb,#8b7bd8 78%,var(--bp-text))}
+.bp-workspace .bp-node[data-bp-kind=input]{--bp-kind:var(--bp-kind-input)}
+.bp-workspace .bp-node[data-bp-kind=output]{--bp-kind:var(--bp-kind-output)}
+.bp-workspace .bp-node[data-bp-kind=agentTask]{--bp-kind:var(--bp-kind-agent-task)}
+.bp-workspace .bp-node[data-bp-kind=blueprintCall]{--bp-kind:var(--bp-kind-blueprint-call)}
+.bp-workspace .bp-node[data-bp-kind=condition]{--bp-kind:var(--bp-kind-condition)}
+.bp-workspace .bp-node[data-bp-kind=humanDecision]{--bp-kind:var(--bp-kind-human-decision)}
+.bp-workspace .bp-node[data-bp-kind=join]{--bp-kind:var(--bp-kind-join)}
+.bp-workspace .bp-node[data-bp-kind]{border-radius:10px;background:color-mix(in srgb,var(--bp-kind,var(--bp-muted)) 8%,var(--bp-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bp-kind,var(--bp-muted)) 28%,transparent),0 2px 6px #00000024}
+.bp-workspace .bp-node[data-bp-kind].bp-node-selected{box-shadow:inset 0 0 0 1.5px var(--bp-accent),0 0 0 3px color-mix(in srgb,var(--bp-accent) 16%,transparent),0 6px 18px #00000030}
+.bp-workspace .bp-node[data-bp-kind] .bp-node-title{position:relative;border-radius:10px 10px 0 0}
+.bp-workspace .bp-node[data-bp-kind] .bp-node-title::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:10px 0 0 0;background:var(--bp-kind,var(--bp-muted));opacity:.9}
+.bp-workspace .bp-node[data-bp-color]:not([data-bp-color=default]) .bp-node-title::before{display:none}
+.bp-workspace .bp-node[data-bp-kind] .bp-kind{display:inline-flex;align-items:center;gap:4px;font-size:10px;line-height:14px;font-weight:500;letter-spacing:.03em;color:color-mix(in srgb,var(--bp-kind,var(--bp-muted)) 78%,var(--bp-muted))}
+.bp-workspace .bp-kind-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:12px;height:12px;color:var(--bp-kind,var(--bp-muted))}
+.bp-workspace .bp-kind-icon svg{width:11px;height:11px}
+.bp-workspace .bp-node[data-bp-kind] .react-flow__handle{background:color-mix(in srgb,var(--bp-kind,var(--bp-accent)) 78%,var(--bp-text))}
+.bp-workspace .bp-node[data-bp-kind] .bp-handle-control{background:color-mix(in srgb,var(--bp-kind,var(--bp-muted)) 52%,var(--bp-muted))}
+.bp-workspace .bp-node[data-bp-raw-state=idle] .bp-node-state{font-size:10px;color:color-mix(in srgb,var(--bp-muted) 65%,transparent)}
+.bp-workspace .react-flow__edge-text{font-size:10px;font-weight:500;fill:var(--bp-text)}
+.bp-workspace .react-flow__edge-textbg{fill:color-mix(in srgb,var(--bp-raised) 92%,var(--bp-bg));rx:4;ry:4}
+`
+
+export const canvasCss = collisionControlsCss + presentationCss + interactionCss + compactCss + motionCss + canvasChromeCss + semanticCanvasCss

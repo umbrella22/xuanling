@@ -73,7 +73,10 @@ test('style fragment mutations report centralized and conversation wiring failur
 
 test('locale runtime dictionaries retain exact key parity after namespace assembly', async () => {
   const { zh, en } = await import('../../src/client/shared/i18n/locales.ts')
-  assert.equal(Object.keys(zh).length, 686)
+  assert.equal(Object.keys(zh).length, 696)
+  for (const key of ['inspector.tab.node', 'inspector.tab.run', 'inspector.tab.history', 'inspector.openRunTab']) {
+    assert.ok(zh[key] && en[key], key)
+  }
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
   for (const key of Object.keys(zh)) assert.equal(typeof zh[key], 'string', key)
   for (const key of Object.keys(en)) assert.equal(typeof en[key], 'string', key)

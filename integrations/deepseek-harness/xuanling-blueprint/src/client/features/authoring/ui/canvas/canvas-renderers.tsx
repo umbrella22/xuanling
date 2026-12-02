@@ -135,7 +135,12 @@ export const BlueprintNode = React.memo(function BlueprintNode({ id, data, selec
           <span className="bp-node-grip" aria-hidden={true}>
             {blueprintIcon(React, 'grip')}
           </span>
-          <span className="bp-kind">{data.kindTitle}</span>
+          <span className="bp-kind">
+            <span className="bp-kind-icon" aria-hidden={true}>
+              {blueprintIcon(React, data.kind)}
+            </span>
+            {data.kindTitle}
+          </span>
           <strong>{data.label}</strong>
         </div>
         {data.summary && (

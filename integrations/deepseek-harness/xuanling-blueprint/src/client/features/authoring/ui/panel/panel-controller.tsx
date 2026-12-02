@@ -675,40 +675,49 @@ export function WorkspacePanel({
     }
   })
   const nodes: CanvasNode[] = [...groupNodes, ...executableNodes, ...previewNodes]
-  const edges: RouteEdge[] = editor.edges.map((e, index) => ({
-    id: e.id,
-    ...flowEdgeEndpoints(e),
-    type: 'blueprintEdge',
-    reconnectable: editable,
-    selected: selectedEdges.includes(e.id),
-    label: t(e.kind === 'data' ? 'port.data' : 'port.control'),
-    className: `bp-edge-${e.kind} nokey`,
-    markerEnd: { type: MarkerType.ArrowClosed },
-    data: {
-      kind: e.kind,
-      runtime: motion.edges[index]!,
-      points:
-        interactions.gesture?.kind === 'route' && interactions.gesture.edgeId === e.id
-          ? interactions.gesture.points
-          : collision.ok && collision.changed
-            ? []
-            : (e.points ?? []),
-      editable,
-      t,
-      positionAt: graphPosition,
-      onBegin: () => editable && interactions.beginRoute(e.id),
-      onPreview: points => guarded(() => interactions.previewRoute(points)),
-      onCommit: position => {
-        if (withinRoot({ clientX: position.x, clientY: position.y })) commitGesture()
-        else cancelGesture()
-      },
-      onCancel: cancelGesture,
-      onPoints: points =>
-        guarded(() => {
-          interactions.route(e.id, points)
-        })
+  const edges: RouteEdge[] = editor.edges.map((e, index) => {
+    const branchLabel =
+      e.kind === 'control' && e.from.includes('@')
+        ? (() => {
+            const branch = e.from.slice(e.from.indexOf('@') + 1)
+            return branch && branch !== 'control' ? branch : undefined
+          })()
+        : undefined
+    return {
+      id: e.id,
+      ...flowEdgeEndpoints(e),
+      type: 'blueprintEdge',
+      reconnectable: editable,
+      selected: selectedEdges.includes(e.id),
+      ...(branchLabel ? { label: branchLabel } : {}),
+      className: `bp-edge-${e.kind} nokey`,
+      markerEnd: { type: MarkerType.ArrowClosed },
+      data: {
+        kind: e.kind,
+        runtime: motion.edges[index]!,
+        points:
+          interactions.gesture?.kind === 'route' && interactions.gesture.edgeId === e.id
+            ? interactions.gesture.points
+            : collision.ok && collision.changed
+              ? []
+              : (e.points ?? []),
+        editable,
+        t,
+        positionAt: graphPosition,
+        onBegin: () => editable && interactions.beginRoute(e.id),
+        onPreview: points => guarded(() => interactions.previewRoute(points)),
+        onCommit: position => {
+          if (withinRoot({ clientX: position.x, clientY: position.y })) commitGesture()
+          else cancelGesture()
+        },
+        onCancel: cancelGesture,
+        onPoints: points =>
+          guarded(() => {
+            interactions.route(e.id, points)
+          })
+      }
     }
-  }))
+  })
   const perform = (action: () => Promise<unknown>) => {
     if (!workspaceLease.isCurrent()) return
     setNotice(null)

@@ -82,7 +82,17 @@ export const zh = {
   'inspector.removePort': '移除端口',
   'inspector.addPort': '添加端口',
   'inspector.applyPorts': '应用端口',
-  'inspector.applyNodeOptions': '应用节点选项'
+  'inspector.applyNodeOptions': '应用节点选项',
+  'inspector.tab.node': '属性',
+  'inspector.tab.run': '运行',
+  'inspector.tab.history': '历史',
+  'inspector.tabsAria': '检查器视图',
+  'inspector.overviewTitle': '蓝图概览',
+  'inspector.overviewNodes': '{count} 个节点',
+  'inspector.overviewEdges': '{count} 条连线',
+  'inspector.overviewResources': '{count} 个资源',
+  'inspector.openRunTab': '查看运行与预检',
+  'inspector.historyUnavailable': '保存蓝图后可查看修订历史。'
 } as const
 
 export const en = {
@@ -169,5 +179,15 @@ export const en = {
   'inspector.removePort': 'Remove port',
   'inspector.addPort': 'Add port',
   'inspector.applyPorts': 'Apply ports',
-  'inspector.applyNodeOptions': 'Apply node options'
+  'inspector.applyNodeOptions': 'Apply node options',
+  'inspector.tab.node': 'Properties',
+  'inspector.tab.run': 'Run',
+  'inspector.tab.history': 'History',
+  'inspector.tabsAria': 'Inspector views',
+  'inspector.overviewTitle': 'Blueprint overview',
+  'inspector.overviewNodes': '{count} nodes',
+  'inspector.overviewEdges': '{count} edges',
+  'inspector.overviewResources': '{count} resources',
+  'inspector.openRunTab': 'View run & checks',
+  'inspector.historyUnavailable': 'Save this blueprint to view revision history.'
 } as const

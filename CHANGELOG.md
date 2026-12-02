@@ -64,6 +64,13 @@ ZCode projection from the same source commit.
   `api_key_env` and `model_catalog_json` configuration on `CodexConfig` for
   isolated single-turn and multi-turn custom-provider Codex workers, and qualified
   isolated Codex `0.173.0` on macOS arm64.
+- The Blueprint editor groups Properties, Run/preflight and revision History
+  into inspector tabs. The canvas adds node-kind icons, a type-colored minimap
+  and labels for named control branches. These are authoring UI changes; the
+  saved definition schema stays at v2.
+- Memory Assist adds a separate host-bound recall endpoint and an opt-in DSH
+  approval adapter. Agent recall and control operations use separate bindings;
+  the ordinary MCP tool catalog is unchanged.
 - Added the source-only `xuanling-peer` loopback mailbox for attended agents.
   It is not part of the Bridge or MCP npm packages.
 - `ToolkitConfig::process_cleanup_timeout`, `ToolkitConfig::validate`,
