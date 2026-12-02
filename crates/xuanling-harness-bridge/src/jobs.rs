@@ -155,6 +155,7 @@ pub struct WaitActivity {
     pub job_elapsed_ms: Option<u64>,
     pub last_activity_age_ms: Option<u64>,
     pub protocol_events_seen: Option<u64>,
+    pub steps_completed: Option<u64>,
 }
 
 #[derive(Default)]
@@ -162,6 +163,7 @@ struct Activity {
     started: Option<Instant>,
     last_output: Option<Instant>,
     protocol_events_seen: Option<u64>,
+    steps_completed: Option<u64>,
 }
 
 impl Activity {
@@ -171,6 +173,7 @@ impl Activity {
             job_elapsed_ms: self.started.map(|time| elapsed_ms(now, time)),
             last_activity_age_ms: self.last_output.map(|time| elapsed_ms(now, time)),
             protocol_events_seen: self.protocol_events_seen,
+            steps_completed: self.steps_completed,
         }
     }
 }
@@ -238,10 +241,11 @@ impl Job {
         })
     }
 
-    pub(crate) fn observe_output(&self, protocol_events_seen: Option<u64>) {
+    pub(crate) fn observe_output(&self, collector: &dyn crate::collector::Collector) {
         if let Ok(mut activity) = self.activity.lock() {
             activity.last_output = Some(Instant::now());
-            activity.protocol_events_seen = protocol_events_seen;
+            activity.protocol_events_seen = collector.protocol_events_seen();
+            activity.steps_completed = collector.steps_completed();
         }
     }
 

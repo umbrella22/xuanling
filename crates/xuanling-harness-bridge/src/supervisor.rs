@@ -240,7 +240,7 @@ pub async fn run(
                 match chunk {
                     Some(chunk) => {
                         collector.on_stdout(&chunk);
-                        job.observe_output(collector.protocol_events_seen());
+                        job.observe_output(collector.as_ref());
                     }
                     None => stdout_open = false,
                 }
@@ -249,7 +249,7 @@ pub async fn run(
                 match chunk {
                     Some(chunk) => {
                         collector.on_stderr(&chunk);
-                        job.observe_output(collector.protocol_events_seen());
+                        job.observe_output(collector.as_ref());
                     }
                     None => stderr_open = false,
                 }

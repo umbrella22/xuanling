@@ -30,7 +30,7 @@
         "contract_version": "integer with value 2",
         "adapters": "array of the four legacy slots {id, kind, configured, compatible, version?, minimum_version?, model?, non_interactive, needs_input, native_session_persistence_disabled, submittable, blocked_code?}",
         "limits": "object {max_active_jobs, max_retained_jobs, max_final_bytes, max_protocol_bytes, default_deadline_at: null, consumption_budget: null}",
-        "capabilities": "object {persistent_state: false, cross_instance_dedupe: false, restart_recovery: false, wait_cancel_keeps_job: true, optional_markdown_result: true, process_logs_exposed: false, continuable_sessions: true}",
+        "capabilities": "object {persistent_state: false, cross_instance_dedupe: false, restart_recovery: false, wait_cancel_keeps_job: true, optional_markdown_result: true, process_logs_exposed: false, continuable_sessions: true, finish_receipt_only: true}",
         "workers": "configured workers with static submission and continuation eligibility and native session policies"
       }
     },
@@ -188,7 +188,7 @@
     },
     {
       "name": "harness_wait",
-      "description": "Read the current suspended turn or final result. A bounded wait can return pending. Ending the wait keeps the job.",
+      "description": "Wait for a suspended turn or final result. Omit wait_ms when the host permits a long call; otherwise use a long window below the host RPC timeout. On pending, wait on the same job_id.",
       "annotations": {
         "read_only": true,
         "destructive": false,
@@ -234,9 +234,10 @@
         "result": "FinalResult (contracts/final-result.schema.json); present when state is final",
         "job_elapsed_ms": "integer; optional pending metadata, milliseconds since the job entered running",
         "last_activity_age_ms": "integer; optional pending metadata, milliseconds since the last observed worker output",
-        "protocol_events_seen": "integer; optional pending metadata, count of parsed native Codex event envelopes",
+        "protocol_events_seen": "integer; optional pending count of framed Codex or DSH JSON envelopes with a string type, local to this turn",
         "turn": "integer; present for suspended results and pending multi-turn jobs",
-        "turn_result": "Current turn only. See final-result.schema.json#/$defs/turn_snapshot."
+        "turn_result": "Current turn only. See final-result.schema.json#/$defs/turn_snapshot.",
+        "steps_completed": "integer; optional pending count of DSH status/step_end envelopes in this turn; independent of usage, not a completion estimate"
       }
     },
     {
@@ -260,7 +261,7 @@
           "required": true,
           "type": "string",
           "minLength": 1,
-          "description": "Caller-chosen request identity, scoped to this bridge instance. The same id with the same payload reuses the accepted job; a different payload fails with REQUEST_CONFLICT.",
+          "description": "Caller-chosen request identity scoped to this job. Repeating the same ID and payload reuses the previously accepted turn. Reusing the ID with a different payload returns REQUEST_CONFLICT. Different jobs may each use the same ID.",
           "maxLength": 128
         },
         {
@@ -351,7 +352,7 @@
     },
     {
       "name": "harness_finish",
-      "description": "Finish a turn_ready job. Repeated calls return the same completed result.",
+      "description": "Settle a turn_ready job once. If the answer was already read, request a receipt without repeating its body. The default returns the full cached result.",
       "annotations": {
         "read_only": false,
         "destructive": true,
@@ -364,6 +365,13 @@
           "required": true,
           "type": "string",
           "description": "job_id returned by harness_submit."
+        },
+        {
+          "name": "receipt_only",
+          "required": false,
+          "type": "boolean",
+          "default": false,
+          "description": "Omit worker_final_output from this response only. Settlement, report and replay are unchanged."
         }
       ],
       "input_schema": {
@@ -375,10 +383,14 @@
         "properties": {
           "job_id": {
             "type": "string"
+          },
+          "receipt_only": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
-      "response_fields": "FinalResult (contracts/final-result.schema.json)"
+      "response_fields": "FinalResult (contracts/final-result.schema.json); receipt_only omits worker_final_output, preserving all other available fields including output_complete."
     },
     {
       "name": "harness_cancel",

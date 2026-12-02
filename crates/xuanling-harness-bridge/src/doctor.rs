@@ -107,9 +107,8 @@ pub(crate) async fn probe_version(worker: &WorkerConfig) -> Result<String, Bridg
     })
 }
 
-// CLI banners such as `codex-cli 0.171.0` and `2.1.311 (Claude Code)` share a
-// version token. Accept the token without projecting the rest of the banner.
-fn version_token(text: &str) -> Option<&str> {
+/// Extract the same version token from a configuration pin or a CLI banner.
+pub(crate) fn version_token(text: &str) -> Option<&str> {
     text.split_ascii_whitespace()
         .map(|token| token.strip_prefix('v').unwrap_or(token))
         .find(|token| {
@@ -131,6 +130,10 @@ fn version_token(text: &str) -> Option<&str> {
 #[derive(Debug, Serialize)]
 pub struct DoctorReport {
     pub ok: bool,
+    pub os: &'static str,
+    pub arch: &'static str,
+    /// Qualification matrix used by the adapters, not the result of this version probe.
+    pub verified_isolation: &'static [adapters::IsolationTuple],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_error: Option<BridgeError>,
     pub workers: BTreeMap<String, WorkerCheck>,
@@ -169,6 +172,9 @@ pub struct EnvCheck {
 pub async fn inspect(path: &Path) -> DoctorReport {
     let mut report = DoctorReport {
         ok: false,
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        verified_isolation: adapters::VERIFIED_ISOLATION,
         config_error: None,
         workers: BTreeMap::new(),
         env_allowlist: BTreeMap::new(),
@@ -206,6 +212,7 @@ pub async fn inspect(path: &Path) -> DoctorReport {
                     .version()
                     .map(|declared| version_token(declared) == Some(version.as_str()));
                 check.detected_version = Some(version.clone());
+                // Report the measured binary's capabilities even if its declared pin is invalid or stale.
                 worker.set_version(version);
                 match adapters::build(worker) {
                     Ok(adapter) => {

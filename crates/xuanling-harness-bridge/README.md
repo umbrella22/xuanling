@@ -9,15 +9,15 @@ decides whether to accept the answer, continue, re-dispatch or stop.
 The bridge is not a scheduler, a job database or a process dashboard. It keeps
 no SQLite database, no event file, no progress log and no lease/heartbeat. Its
 in-memory job table, request deduplication and active-job limit are scoped to one
-bridge process. See
-[`docs/plans/harness-bridge-development-plan.md`](../../docs/plans/harness-bridge-development-plan.md)
-for the full contract and current evidence status.
+bridge process. The [tool contract](contracts/tools.json) defines the public
+inputs and results.
 
-> Status: experimental. The npm distribution provides the launcher and native
-> binaries; the Rust crate remains unpublished on crates.io, and binaries have
-> no platform publisher signatures. The examples in [`integrations/`](integrations/)
-> are configuration syntax, not verified live host journeys. See the
-> [release boundary](RELEASE-BOUNDARY.md) for the acceptance limits.
+> This checkout builds the experimental **0.12.0** release target (six tools,
+> contract v2). The npm **0.11.2** binary implements contract v1 (four tools).
+> Check the running binary with `harness_health`; a source build is not a
+> publication. The [release boundary](RELEASE-BOUNDARY.md) and
+> [host evidence](contracts/host-capabilities.json) distinguish distribution,
+> native loopback and signed-in acceptance.
 
 ## Build and run
 
@@ -39,7 +39,21 @@ with configuration errors, measured CLI versions, declared-version matches,
 submission eligibility, and environment-variable presence. It runs the
 configured executables with `--version`, a three-second probe timeout, and the
 baseline environment. The exit code is `1` for an invalid configuration,
-probe failure, version mismatch or blocked worker.
+probe failure, version mismatch or blocked single-turn worker. Compare the
+worker kind, `os`, `arch` and `workers.<id>.detected_version` with the exact
+tuples in `verified_isolation`. Check `workers.<id>.continuable` for resume support.
+
+When a pin enables private storage but differs from the installed CLI, `doctor`
+reports `version_matches: false` and the measured binary's `submittable` and
+`continuable` values. The overall result is `ok: false` (exit code `1`).
+Server startup rejects the entire configuration with `CONFIG_INVALID` (exit code
+`2`). Legacy modes that use no scratch directory accept a valid explicit pin
+without probing at startup.
+
+For an auto-updating CLI, you can omit the Bridge `version` pin so startup probes
+the installed executable. If your deployment relies on multi-turn continuity,
+pin the installed CLI itself and rerun native qualification on the candidate
+version before upgrading.
 
 ## Configuration
 
@@ -139,13 +153,17 @@ Field notes:
 - Codex accepts a trusted `reasoning_effort` (`low`, `medium`, `high`, `xhigh`,
   or `max`) and a `profile` name using ASCII letters, digits, `-` and `_`.
   Codex CLI 0.171.0 layers `<name>.config.toml` over the base user config.
-  `ignore_user_config: true` skips Codex's base user config and is mutually
-  exclusive with `profile`. Skipping the base config also skips custom provider
-  definitions in that file. Codex still handles authentication natively.
-- `version` may be omitted to probe the executable at startup. A configured
-  `version` uses the declared value for compatibility without a startup probe.
-  `doctor` measures the installed version in both cases. ZCode version probes
-  invoke its configured runner with the configured script and `--version`.
+  `ignore_user_config: true` skips the base user config. On a verified Codex
+  tuple, this setting redirects both `HOME` and `CODEX_HOME` to job-private
+  directories for single-turn and multi-turn jobs alike. The host's
+  `~/.codex/auth.json` and `~/.codex/config.toml` are unavailable to either
+  mode. For API-key authentication, supply `OPENAI_API_KEY` in the Bridge
+  environment and list it in `env_allowlist`. Include it in `secret_env` for
+  redaction. Set the worker's `api_base_url` for a custom endpoint as needed.
+- `version` accepts a bare token or a CLI banner such as `codex-cli 0.172.0`.
+  A leading `v` is stripped and prerelease suffixes are preserved.
+  Restart the Bridge after changing a worker executable. For ZCode, the version
+  probe invokes the configured runner with the configured script and `--version`.
 - `profile` for DSH must be `headless`.
 - `mode` for ZCode must be one of `build`, `edit`, `plan`, `guarded`; `yolo` is
   refused because it bypasses approvals.
@@ -156,10 +174,14 @@ Field notes:
 Each entry has a `kind` (`codex`, `claude`, `dsh`, or `zcode`) and the same
 fields as that adapter. Worker IDs use ASCII letters, digits, `-` and `_`.
 The four legacy IDs are reserved for `adapters`. The `adapter` argument to
-`harness_submit` selects the ID, for example `codex-review`.
+`harness_submit` selects the ID, for example `codex-review`. See the
+[two-worker configuration and submit example](integrations/antigravity.md#choose-workers-by-role).
 
-For a Codex worker that needs the base config's custom provider, set
-`"profile": "bridge-review"` in its bridge configuration. The following
+For a Codex worker that needs a custom provider from the host's `config.toml`
+or a file-based login from `auth.json`, set `ignore_user_config: false` and
+submit single-turn jobs (`continuable: false`). A profile such as
+`"profile": "bridge-review"` uses that host configuration and is mutually
+exclusive with `ignore_user_config: true`. The following
 `$CODEX_HOME/bridge-review.config.toml` disables the MCP server named `example`
 while retaining the provider settings.
 
@@ -179,7 +201,7 @@ clients can continue using health, submit, wait and cancel.
 | `harness_submit` | `instance_id`, `request_id`, `adapter`, `workspace_id`, exactly one of `prompt` or `task_file`, optional `continuable` and `save_result` (both default `false`), optional `deadline_at` or `deadline_ms` | `job_id`, `instance_id`, `status`, `accepted: true`, `reused`, `turn: 1`, `continuable` |
 | `harness_wait` | `job_id`, optional `wait_ms` | `pending` with activity, `turn_ready` or `needs_input` with `turn_result`, or `final` with `result` |
 | `harness_continue` | `job_id`, job-local `request_id`, `prompt` or `task_file`, optional per-turn deadline | The accepted turn number and reuse status |
-| `harness_finish` | `job_id` in `turn_ready` | The completed `FinalResult`, including cleanup and any report |
+| `harness_finish` | `job_id` in `turn_ready`, optional `receipt_only` (default `false`) | The completed `FinalResult`; the compact receipt omits only `worker_final_output` from this reply |
 | `harness_cancel` | `job_id` | `job_id`, `cancelled`, `result` (`FinalResult`) |
 
 A `FinalResult` carries `job_id`, `instance_id`, `request_id`, `harness`,
@@ -214,8 +236,13 @@ calls. `session_policy` and `continuation_session_policy` distinguish `disabled`
    When another worker holds the slot, `BUSY` leaves the original job suspended
    and the follow-up eligible for retry.
 4. Call `harness_finish` from `turn_ready` or `harness_cancel` to close the job.
-   The final result includes the current selected output when available. A job
-   with `save_result: true` publishes its Markdown report at terminal settlement.
+   If the last answer was already read and health advertises
+   `capabilities.finish_receipt_only`, send
+   `{"job_id":"<job_id>","receipt_only":true}`. The answer is omitted from
+   both MCP representations; cleanup, errors, usage and report metadata
+   remain. `output_complete` still describes the captured answer. A later
+   default finish returns the full cached result without running the worker
+   or writing a second report. `save_result: true` still publishes the answer.
 
 A DSH controller can ask its worker to return exactly
 `{"type":"harness_bridge.question","question":"Which target should I use?"}`
@@ -223,15 +250,19 @@ when a decision is required. A successful native turn containing that envelope
 enters `needs_input` and accepts the answer through `harness_continue`. A native
 `blocked` reason settles as terminal `NEEDS_INPUT`.
 
-`wait_ms` bounds the current `harness_wait` call. The window can expire with
-`pending`, and the controller can call wait again. Ending or cancelling a wait
+`wait_ms` bounds this RPC, not the task. Omit it when the host supports a
+long call. With a host RPC timeout, use a long window below that limit
+(for example, 50,000 ms with a **known** 60,000 ms timeout). On `pending`,
+wait on the **same** job; do not resubmit. Ending or cancelling only the wait
 keeps the job running.
 
 A pending response reports `elapsed_ms` for that wait call. It can also report
 `job_elapsed_ms` since the job entered `running`, `last_activity_age_ms` since
 stdout or stderr was last observed, and `protocol_events_seen` for parsed Codex
-event envelopes. The counters reflect worker output and do not assess model
-progress or define an idle timeout.
+or DSH envelopes. DSH also reports `steps_completed` for native
+`status/step_end` events, even without usage. Counts start over on each turn;
+absent means unavailable, not zero. No worker text, completion percentage,
+idle timeout or ETA is inferred.
 
 Domain failures are returned as structured tool errors with a stable `code` and
 a safe `message` (`INVALID_REQUEST`, `INSTANCE_CHANGED`, `REQUEST_CONFLICT`,
@@ -326,10 +357,10 @@ single-turn modes.
 
 | Worker | Single turn | Continuation |
 | --- | --- | --- |
-| Codex `0.171.0` with `ignore_user_config: true` | `--ephemeral`, with private HOME and CODEX_HOME | Private HOME and CODEX_HOME, plugins disabled, exact `exec resume` UUID |
+| Codex `0.171.0`, `0.172.0` with `ignore_user_config: true` | `--ephemeral`, with private HOME and CODEX_HOME | Private HOME and CODEX_HOME, plugins disabled, exact `exec resume` UUID |
 | Claude Code | `--no-session-persistence` | Unsupported |
 | DSH `0.2.2-rc.5` headless | Private DSH home with transcript, query and projection plugins disabled | Private transcript root and exact `--session-id` |
-| ZCode `0.18.0` | Native session DB, storage and logs scoped to the Job | Same private storage with exact `--resume` |
+| ZCode `0.18.0`, `0.18.3` | Native session DB, storage and logs scoped to the Job | Same private storage with exact `--resume` |
 
 Codex's isolated mode needs provider credentials through an explicit allowlist
 such as `OPENAI_API_KEY`. Trusted `api_base_url` can point at an
@@ -342,6 +373,13 @@ provides a standard one-shot subagent provider and blocking `harness_run`
 tool for Blueprint tool bindings. It adds no runtime store or scheduler.
 
 ## Verified CLI versions and current evidence
+
+The [evidence contract](contracts/host-capabilities.json) distinguishes
+shared synthetic stdio tests, native CLI loopbacks (worker and controller
+roles separately), and independent signed-in controller journeys with a real
+provider. A passed worker loopback does not establish the controller's tool
+projection or model token cost. See the [native qualification procedure](evidence/README.md)
+and the [Antigravity paired measurement](integrations/antigravity.md#measure-host-context).
 
 Adapter contracts were written against these captured versions in this
 checkout:
@@ -372,6 +410,9 @@ version can launch.
   (`JOB_CONTEXT_LOST` / `INSTANCE_CHANGED`) and never re-runs them.
 - **No cross-instance deduplication.** Two bridge processes can run the same
   `request_id`; coordination across instances is the controller's job.
+- For a question or handoff between two independently open windows,
+  [XuanLing Peer](../xuanling-peer/src/lib.rs) exchanges messages. A message
+  does not transfer a Bridge job or its private native session to the other window.
 - **No process logs.** The result contains the final answer, a bounded failure
   diagnostic and numeric metadata. The bridge does not expose stdout/stderr
   streams, thinking, token deltas, tool-call timelines or phase events.
@@ -396,4 +437,4 @@ version can launch.
 - [`RELEASE-BOUNDARY.md`](RELEASE-BOUNDARY.md): what this crate deliberately does
   not ship or claim.
 - [`integrations/`](integrations/): controller-host MCP entry examples
-  (unverified configuration syntax).
+  and the evidence available for each host.

@@ -9,8 +9,8 @@ Checks, in order, stopping at the first failure:
 4. report-format.json fixes the version-1 Markdown header and body rules.
 5. adapters.json records fixed argv, prompt transport, terminal success and
    live-success status (Codex and ZCode are verified).
-6. host-capabilities.json records the stdio transport, wait semantics and an
-   unverified W3 journey for each controller host.
+6. host-capabilities.json separates the shared protocol, native loopback
+   and signed-in controller evidence and pins the bytes of each receipt.
 7. manifest.json has the required shape and deterministic order.
 8. Every referenced file exists and matches its recorded sha256.
 9. Every stdout/stderr stream parses according to its declared format.
@@ -158,12 +158,6 @@ FORMAT_SUFFIX = {
 
 HOST_IDS = ["codex", "claude-code", "dsh", "zcode", "trae", "antigravity"]
 HOST_NAMES = ["Codex", "Claude Code", "DSH", "ZCode", "Trae", "Antigravity"]
-HOST_JOURNEY = {
-    "verified": False,
-    "status": "not_run",
-    "reason": "No signed-in host journey with its provider is recorded",
-}
-
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 SECRET_PATTERNS = [
@@ -335,14 +329,18 @@ def check_tools(state: dict[str, Any]) -> None:
     expect(set(followup["properties"]) == {"job_id", "request_id", "prompt", "task_file", "deadline_at", "deadline_ms"},
            "continue inherits worker, workspace and report policy")
     finish = by_name["harness_finish"]["input_schema"]
-    expect(finish["required"] == ["job_id"] and set(finish["properties"]) == {"job_id"},
-           "finish accepts only a job_id")
+    expect(finish["required"] == ["job_id"] and set(finish["properties"]) == {"job_id", "receipt_only"},
+           "finish requires only job_id and supports a response projection")
+    expect(finish["properties"]["receipt_only"] == {"type": "boolean", "default": False},
+           "full finish reply must remain the default")
 
     wait = by_name["harness_wait"]["input_schema"]
     expect(wait["required"] == ["job_id"], "harness_wait must require job_id")
     expect("wait_ms" in wait["properties"], "harness_wait must declare wait_ms")
     expect(wait["properties"]["wait_ms"].get("type") == "integer", "wait_ms must be an integer")
     expect("wait_ms" not in wait["required"], "wait_ms must be optional")
+    expect({"steps_completed", "protocol_events_seen"} <= by_name["harness_wait"]["response_fields"].keys(),
+           "wait must document optional numeric counters")
 
     cancel = by_name["harness_cancel"]["input_schema"]
     expect(cancel["required"] == ["job_id"], "harness_cancel must require job_id")
@@ -592,12 +590,48 @@ def check_host_capabilities(state: dict[str, Any]) -> None:
     expect([host.get("id") for host in hosts] == HOST_IDS, f"host ids must be {HOST_IDS}")
     expect([host.get("name") for host in hosts] == HOST_NAMES, f"host names must be {HOST_NAMES}")
     expect(hosts[-1].get("worker_adapter") is None, "Antigravity is controller-only")
+
+    def check_receipt(receipt: dict[str, Any]) -> str:
+        path = (CONTRACTS_DIR / receipt["file"]).resolve()
+        expect(path.parent == (BRIDGE_ROOT / "evidence").resolve() and path.is_file(),
+               f"missing public evidence: {path.name}")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        expect(digest == receipt.get("sha256"), f"receipt bytes changed: {path.name}")
+        expect(receipt.get("platform") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", receipt["date"]),
+               f"receipt needs a platform and date: {path.name}")
+        return digest
+
+    layers = contract["evidence_layers"]
+    expect(set(layers) == {"protocol", "native_loopback", "signed_in_host"}, "three distinct evidence layers")
+    protocol = layers["protocol"]
+    expect(protocol["status"] == "passed" and protocol["tests"], "missing protocol evidence")
+    for test in protocol["tests"]:
+        expect((CONTRACTS_DIR / test).is_file(), f"protocol evidence source missing: {test}")
+    offline = {check_receipt(protocol["receipt"])}
+    runs = contract["native_worker_loopback"]["runs"]
+    expect(runs, "missing native worker qualification receipts")
+    for run in runs:
+        expect(run["workers"] and run["status"] == "passed", "missing native worker qualification")
+        offline.add(check_receipt(run["receipt"]))
     for host in hosts:
         expect(host.get("role") == "controller", f"{host['id']}: role must be controller")
-        expect(
-            host.get("journey") == HOST_JOURNEY,
-            f"{host['id']}: unverified journey must be exactly {HOST_JOURNEY}, got {host.get('journey')}",
-        )
+        loopback = host["native_loopback"]
+        expect(loopback["status"] in {"not_run", "incomplete", "passed"}, "unknown loopback status")
+        if loopback["status"] != "not_run":
+            offline.add(check_receipt(loopback["receipt"]))
+
+    for host in hosts:
+        journey = host["journey"]
+        if journey.get("verified") is True:
+            expect(journey["status"] == "passed" and journey.get("host_version")
+                   and journey.get("provider") and journey["provider"] != "loopback",
+                   "signed-in acceptance needs the actual host version and provider")
+            expect(check_receipt(journey["receipt"]) not in offline,
+                   "a protocol or loopback receipt cannot prove a signed-in host journey")
+        else:
+            expect(journey.get("verified") is False and journey["status"] in {"not_run", "incomplete"}
+                   and journey.get("reason"), "unverified host journey needs an explicit reason")
+
 
 
 # ---------------------------------------------------------------------------
@@ -1277,6 +1311,7 @@ def check_secret_scan() -> None:
         if directory.is_dir():
             targets.extend(sorted(path for path in directory.rglob("*") if path.is_file()))
     expect(targets, "no fixture files found to scan")
+    targets.extend(sorted((BRIDGE_ROOT / "evidence").glob("*.txt")))
     for path in targets:
         text = path.read_text(encoding="utf-8", errors="replace")
         for label, pattern in SECRET_PATTERNS:

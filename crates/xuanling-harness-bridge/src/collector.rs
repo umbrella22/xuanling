@@ -168,6 +168,10 @@ pub trait Collector: Send {
     fn protocol_events_seen(&self) -> Option<u64> {
         None
     }
+    /// Native step completions for this turn, only for adapters that expose them.
+    fn steps_completed(&self) -> Option<u64> {
+        None
+    }
     fn finish(self: Box<Self>, exit_code: Option<i32>) -> Collected {
         self.finish_redacted(exit_code, &Redactor::from_env_names(&[]))
     }

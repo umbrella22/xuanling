@@ -30,7 +30,6 @@ use crate::task::FrozenTask;
 
 const MINIMUM_VERSION: (u64, u64, u64) = (0, 2, 0);
 const NON_INTERACTIVE_PROFILE: &str = "headless";
-const ISOLATED_VERSION: &str = "0.2.2-rc.5";
 
 struct TurnEnd {
     kind: String,
@@ -94,14 +93,12 @@ impl Adapter for DshAdapter {
     }
 
     fn session_policy(&self, continuable: bool) -> NativeSessionPolicy {
-        match (
-            super::VERIFIED_ISOLATION_TARGET,
-            self.version.as_str(),
-            continuable,
-        ) {
-            (true, ISOLATED_VERSION, true) => NativeSessionPolicy::IsolatedTemporary,
-            (true, ISOLATED_VERSION, false) => NativeSessionPolicy::Disabled,
-            _ => NativeSessionPolicy::Unsupported,
+        if !super::isolation_verified(self.id(), &self.version) {
+            NativeSessionPolicy::Unsupported
+        } else if continuable {
+            NativeSessionPolicy::IsolatedTemporary
+        } else {
+            NativeSessionPolicy::Disabled
         }
     }
 
@@ -211,7 +208,8 @@ struct DshEvents {
     session_id: Option<NativeSessionId>,
     session_invalid: bool,
     usage: Option<NativeUsage>,
-    steps: usize,
+    seen: u64,
+    steps: u64,
 }
 
 impl DshCollector {
@@ -233,6 +231,14 @@ impl Collector for DshCollector {
 
     fn on_stderr(&mut self, chunk: &[u8]) {
         self.stderr.push(chunk);
+    }
+
+    fn protocol_events_seen(&self) -> Option<u64> {
+        Some(self.events.seen)
+    }
+
+    fn steps_completed(&self) -> Option<u64> {
+        Some(self.events.steps)
     }
 
     fn finish_redacted(self: Box<Self>, exit_code: Option<i32>, redactor: &Redactor) -> Collected {
@@ -432,8 +438,12 @@ impl DshEvents {
                 return;
             }
         };
-        match value.get("type").and_then(Value::as_str) {
-            Some("session") => {
+        let Some(kind) = value.get("type").and_then(Value::as_str) else {
+            return;
+        };
+        self.seen = self.seen.saturating_add(1);
+        match kind {
+            "session" => {
                 let id = value
                     .get("sessionId")
                     .and_then(Value::as_str)
@@ -449,7 +459,7 @@ impl DshEvents {
                     self.session_id = id;
                 }
             }
-            Some("status") => {
+            "status" => {
                 match value.get("phase").and_then(Value::as_str) {
                     Some("step_end") => {
                         let next = value.get("usage").and_then(NativeUsage::from_camel_case);
@@ -487,12 +497,12 @@ impl DshEvents {
                         .map(str::to_string),
                 });
             }
-            Some("final") => {
+            "final" => {
                 if let Some(text) = value.get("text").and_then(Value::as_str) {
                     self.final_text = Some(text.to_string());
                 }
             }
-            Some("error") => {
+            "error" => {
                 let message = value
                     .get("message")
                     .and_then(Value::as_str)
@@ -508,6 +518,35 @@ impl DshEvents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_counts_framed_envelopes_not_stderr_chunks_or_usage() {
+        let mut collector = DshCollector::new(Limits {
+            max_final_bytes: 1024,
+            max_diagnostic_bytes: 64,
+            max_protocol_line_bytes: 64,
+            max_protocol_bytes: 1024,
+        });
+        collector.on_stderr(br#"{"type":"status","phase":"step_end"}"#);
+        collector.on_stdout(b"not JSON\n{}\n{\"type\":12}\n");
+        collector.on_stdout(&[b'x'; 65]);
+        collector.on_stdout(b"\n{\"type\":\"sta");
+        assert_eq!(
+            (
+                collector.protocol_events_seen(),
+                collector.steps_completed()
+            ),
+            (Some(0), Some(0))
+        );
+        collector.on_stdout(b"tus\",\"phase\":\"step_end\"}\n{\"type\":\"text\"}\n");
+        assert_eq!(
+            (
+                collector.protocol_events_seen(),
+                collector.steps_completed()
+            ),
+            (Some(2), Some(1))
+        );
+    }
 
     fn collect(stdout: &str, exit: i32) -> Collected {
         let mut collector = DshCollector::new(Limits {

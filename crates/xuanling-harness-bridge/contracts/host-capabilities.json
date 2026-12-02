@@ -43,6 +43,17 @@
         "verified": false,
         "status": "not_run",
         "reason": "No signed-in host journey with its provider is recorded"
+      },
+      "native_loopback": {
+        "status": "passed",
+        "host_version": "0.171.0",
+        "receipt": {
+          "file": "../evidence/2026-11-24-codex-controller.txt",
+          "sha256": "23bbfe6b8f38e0b222e56a16e91b006f673cade9f9c08b73e27a8b5a623d281d",
+          "date": "2026-11-24",
+          "platform": "macos-aarch64",
+          "implementation_commit": "a75e58f18d94b3abd5bf42d377594a802f5eaeaa"
+        }
       }
     },
     {
@@ -54,6 +65,9 @@
         "verified": false,
         "status": "not_run",
         "reason": "No signed-in host journey with its provider is recorded"
+      },
+      "native_loopback": {
+        "status": "not_run"
       }
     },
     {
@@ -65,6 +79,9 @@
         "verified": false,
         "status": "not_run",
         "reason": "No signed-in host journey with its provider is recorded"
+      },
+      "native_loopback": {
+        "status": "not_run"
       }
     },
     {
@@ -76,6 +93,9 @@
         "verified": false,
         "status": "not_run",
         "reason": "No signed-in host journey with its provider is recorded"
+      },
+      "native_loopback": {
+        "status": "not_run"
       }
     },
     {
@@ -88,6 +108,9 @@
         "verified": false,
         "status": "not_run",
         "reason": "No signed-in host journey with its provider is recorded"
+      },
+      "native_loopback": {
+        "status": "not_run"
       }
     },
     {
@@ -95,12 +118,82 @@
       "name": "Antigravity",
       "role": "controller",
       "worker_adapter": null,
-      "notes": "Controller via standard MCP stdio. An independent signed-in profile is required for the live model journey.",
+      "notes": "Controller over standard MCP stdio. A separate user observation on 2026-11-24 reported normal operation without version, steps or token measurements.",
       "journey": {
         "verified": false,
         "status": "not_run",
         "reason": "No signed-in host journey with its provider is recorded"
+      },
+      "native_loopback": {
+        "status": "incomplete",
+        "reason": "Isolated CLI stopped before its first MCP call.",
+        "receipt": {
+          "file": "../evidence/2026-11-24-antigravity-attempt.txt",
+          "sha256": "d692f13572a33adfd8a6bd217cad5a99cf9f877d378facb464800376661e97df",
+          "date": "2026-11-24",
+          "platform": "macos-aarch64",
+          "implementation_commit": "a75e58f18d94b3abd5bf42d377594a802f5eaeaa"
+        }
       }
     }
-  ]
+  ],
+  "evidence_layers": {
+    "protocol": {
+      "scope": "Shared Bridge binary, synthetic MCP stdio client and worker fixtures; does not run the named host.",
+      "tests": [
+        "../tests/protocol.rs",
+        "../tests/host_protocol.rs"
+      ],
+      "status": "passed",
+      "receipt": {
+        "file": "../evidence/2026-12-02-stdio-finish.txt",
+        "sha256": "bf04bda103ec294c574178c8da97f31154ba3e1ecec48729e70bd2cdd1ad3b26",
+        "date": "2026-12-02",
+        "platform": "macos-aarch64",
+        "base_revision": "3964d1aab82a093fe45b561f177b45ad233607d9",
+        "bridge_version": "0.12.0",
+        "binary_sha256": "6d96d25cc610c16eecc467383aa8d816df99f5e22e1e3c522d209a6703e2eae6"
+      }
+    },
+    "native_loopback": "Per-host controller CLI against local model fixtures. A worker-only run is not a controller journey.",
+    "signed_in_host": "The journey field is reserved for an independent signed-in controller and its real provider. Local observations and loopback providers cannot set verified."
+  },
+  "native_worker_loopback": {
+    "scope": "Actual worker CLIs with isolated homes and synthetic loopback providers. These are not controller-host journeys or real provider usage.",
+    "runs": [
+      {
+        "status": "passed",
+        "workers": {
+          "codex": "0.171.0",
+          "dsh": "0.2.2-rc.5",
+          "zcode": "0.18.0"
+        },
+        "receipt": {
+          "file": "../evidence/2026-11-24-native-workers.txt",
+          "sha256": "e934a327056cb3fda8d14a9081fb11531e7267ec1e34a020aced79abdc7af1a8",
+          "date": "2026-11-24",
+          "platform": "macos-aarch64",
+          "implementation_commit": "a75e58f18d94b3abd5bf42d377594a802f5eaeaa"
+        }
+      },
+      {
+        "status": "passed",
+        "workers": {
+          "codex": "0.172.0",
+          "dsh": "0.2.2-rc.5",
+          "zcode": "0.18.3"
+        },
+        "receipt": {
+          "file": "../evidence/2026-12-02-native-workers.txt",
+          "sha256": "1818727ebb0cb073281477617418453a4c9c4f58971be5bfdebb38bb92eb2b24",
+          "date": "2026-12-02",
+          "platform": "macos-aarch64",
+          "base_revision": "3964d1aab82a093fe45b561f177b45ad233607d9",
+          "bridge_version": "0.12.0",
+          "binary_sha256": "6d96d25cc610c16eecc467383aa8d816df99f5e22e1e3c522d209a6703e2eae6",
+          "probe_sha256": "73e04543c6732161a8d16838fcb4e59ee10df4da7f2f1fb454ec4e1a80af32c2"
+        }
+      }
+    ]
+  }
 }

@@ -68,7 +68,8 @@ pub struct SubmitRequest {
 pub struct WaitRequest {
     pub job_id: String,
     /// Wait window for this single tool call. Omit to wait until the worker
-    /// reaches a terminal state. This is not a task timeout.
+    /// returns a suspended turn or terminal result. Use a long window below
+    /// the host RPC timeout if it cannot keep the call open.
     #[serde(default)]
     pub wait_ms: Option<u64>,
 }
@@ -89,6 +90,10 @@ pub struct ContinueRequest {
 #[serde(deny_unknown_fields)]
 pub struct FinishRequest {
     pub job_id: String,
+    /// Omit the answer from this reply after reading the last turn. Stored
+    /// results, report publication and subsequent full replies are unchanged.
+    #[serde(default)]
+    pub receipt_only: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -110,7 +115,7 @@ pub struct SubmitResponse {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct WaitResponse {
-    /// `pending` or `final`.
+    /// `pending`, `turn_ready`, `needs_input` or `final`.
     pub state: String,
     pub job_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,6 +132,9 @@ pub struct WaitResponse {
     /// Count of parsed native events when the adapter supplies this metric.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol_events_seen: Option<u64>,
+    /// Count of native DSH step_end envelopes observed in this turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps_completed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<FinalResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,6 +261,7 @@ pub struct HealthCapabilities {
     pub optional_markdown_result: bool,
     pub process_logs_exposed: bool,
     pub continuable_sessions: bool,
+    pub finish_receipt_only: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -313,6 +322,7 @@ impl BridgeServer {
                 optional_markdown_result: true,
                 process_logs_exposed: false,
                 continuable_sessions: true,
+                finish_receipt_only: true,
             },
         }
     }
@@ -371,7 +381,12 @@ impl BridgeServer {
     async fn finish(&self, arguments: &Value) -> Result<CallToolResult, McpError> {
         let request: FinishRequest = decode(arguments)?;
         match self.registry.finish(&request.job_id).await {
-            Ok(result) => structured(&result),
+            Ok(mut result) => {
+                if request.receipt_only {
+                    result.worker_final_output = None;
+                }
+                structured(&result)
+            }
             Err(error) => domain_error(error),
         }
     }
@@ -392,6 +407,7 @@ impl BridgeServer {
                 job_elapsed_ms: activity.job_elapsed_ms,
                 last_activity_age_ms: activity.last_activity_age_ms,
                 protocol_events_seen: activity.protocol_events_seen,
+                steps_completed: activity.steps_completed,
                 result: None,
                 turn,
                 turn_result: None,
@@ -413,6 +429,7 @@ impl BridgeServer {
                     job_elapsed_ms: None,
                     last_activity_age_ms: None,
                     protocol_events_seen: None,
+                    steps_completed: None,
                     result: None,
                     turn: Some(snapshot.turn),
                     turn_result: Some(snapshot),
@@ -426,6 +443,7 @@ impl BridgeServer {
                 job_elapsed_ms: None,
                 last_activity_age_ms: None,
                 protocol_events_seen: None,
+                steps_completed: None,
                 result: Some(result),
                 turn: None,
                 turn_result: None,
@@ -488,7 +506,7 @@ impl ServerHandler for BridgeServer {
                 ),
                 tool::<WaitRequest, WaitResponse>(
                     "harness_wait",
-                    "Read a suspended turn or terminal result, or wait for this call's wait window. Ending this call does not stop the worker.",
+                    "Wait for a suspended turn or terminal result. Omit wait_ms when the host permits a long call; otherwise use a long window below the host RPC timeout. On pending, wait on the same job_id; do not resubmit. Ending this call does not stop the worker.",
                     read_only(),
                 ),
                 tool::<ContinueRequest, SubmitResponse>(
@@ -498,7 +516,7 @@ impl ServerHandler for BridgeServer {
                 ),
                 tool::<FinishRequest, FinalResult>(
                     "harness_finish",
-                    "Close a ready job, clean up its private session and return its terminal result.",
+                    "Close a ready job and return its terminal result. If you already read the answer, set receipt_only=true to receive the same settlement facts without the answer.",
                     mutating_idempotent(),
                 ),
                 tool::<CancelRequest, CancelResponse>(

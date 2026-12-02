@@ -7,21 +7,23 @@ npm 发行版包含 macOS Apple Silicon、Linux x64（glibc 2.35+）和 Windows 
 平台包，启动器自动安装匹配的二进制。Bridge 仍处于实验阶段；包已发布不等于所有
 worker、控制端和真实依赖场景均已通过验收。
 
-本 checkout 构建的 Bridge 提供合同 v2。主控通过 `harness_wait` 获取本轮结果，
-通过 `harness_continue` 追问，并用 `harness_finish` 结单。已安装二进制可通过
-`harness_health` 查询合同版本及 worker 是否支持多轮。
+本 checkout 的待发布版本是 **0.12.0**（合同 v2，六个工具）；已发布的
+0.11.2 产物是合同 v1（四个工具）。连接后读取 `harness_health` 的
+`bridge_version`、`contract_version` 和能力标志，不要仅凭启动包判断。
 
 ## 使用
+
+如需运行历史 v1 产物：
 
 ```sh
 npx @xuanling-rs/harness-bridge@0.11.2 --config /absolute/path/to/bridge-config.json
 ```
 
-在仓库中先构建：
+v2 发布前，从本 checkout 构建并运行确切的二进制：
 
 ```sh
 cargo build -p xuanling-harness-bridge
-node npm/packages/harness-bridge/bin/harness-bridge.js --config /absolute/path/to/bridge-config.json
+./target/debug/harness-bridge --config /absolute/path/to/bridge-config.json
 ```
 
 stdout 只承载 MCP framing；诊断走 stderr（`HARNESS_BRIDGE_LOG`，默认 `warn`）。
@@ -45,10 +47,12 @@ stdout 只承载 MCP framing；诊断走 stderr（`HARNESS_BRIDGE_LOG`，默认 
 
 bridge 只运行一个已配置的原生 worker 并返回最终回答与终态，不是调度器、任务
 数据库或进程面板。Rust crate 未发布到 crates.io，原生可执行文件没有 Developer ID
-或 Authenticode 签名。Codex worker 固定使用 `--ephemeral`，Claude worker 固定
-使用 `--no-session-persistence`。DSH、ZCode worker 当前返回
-`NATIVE_SESSION_PERSISTENCE_UNSUPPORTED`；DSH 仍可作为控制端。单独的本地 DSH
-适配插件不包含在此次 npm 发行版中。
+或 Authenticode 签名。v2 中的 `harness-bridge doctor --config /absolute/path/to/bridge-config.json`
+列出已验证的隔离组合及各命名 worker 的单轮、多轮策略。DSH、ZCode 仅在已验证的模式下准入；
+有平台安装包不代表该平台的所有 worker 均已通过。派单时在 `harness_submit.adapter` 传 worker ID。
+宿主支持长调用时省略 `wait_ms`；否则在 RPC 时限内选长窗口，`pending` 后继续等同一个 job。
+读过末轮正文后，`harness_finish` 可传 `receipt_only: true`，省略重复正文但保留清理与报告。
+本地 DSH 单轮适配插件不包含在此 npm 包中。
 
 ## 维护者发布
 

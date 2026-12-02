@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::adapters::{self, Adapter};
+use crate::adapters::{self, Adapter, NativeSessionPolicy};
 use crate::error::BridgeError;
 use crate::redact::Redactor;
 use crate::report::ReportDirectory;
@@ -393,45 +393,68 @@ impl RuntimeConfig {
             None => BridgeConfig::default(),
         };
         let paths = raw.validate_paths_and_limits()?;
-        let mut workers = raw.worker_configs()?;
-        for (id, worker) in &mut workers {
-            if worker.version().is_none() {
-                let version = crate::doctor::probe_version(worker)
-                    .await
-                    .map_err(|error| {
-                        BridgeError::config(format!("worker {id}: {}", error.message))
-                    })?;
-                worker.set_version(version);
+        let mut adapters = BTreeMap::new();
+        for (id, mut worker) in raw.worker_configs()? {
+            let context =
+                |err: BridgeError| BridgeError::config(format!("worker {id}: {}", err.message));
+            let pinned = worker.version().is_some();
+            if !pinned {
+                worker.set_version(
+                    crate::doctor::probe_version(&worker)
+                        .await
+                        .map_err(context)?,
+                );
             }
+            let adapter = adapters::build(&worker).map_err(context)?;
+            // A stale declared version must not unlock a verified private storage
+            // policy after the executable is replaced. Legacy no-scratch modes
+            // retain their explicit-version/no-probe configuration contract.
+            if pinned
+                && [false, true].into_iter().any(|multi| {
+                    adapter.session_policy(multi) != NativeSessionPolicy::Unsupported
+                        && adapter.needs_scratch(multi)
+                })
+            {
+                let detected = crate::doctor::probe_version(&worker)
+                    .await
+                    .map_err(context)?;
+                if detected != adapter.version() {
+                    return Err(BridgeError::config(format!(
+                        "worker {id}: isolated mode pinned to {}, detected {detected}; run doctor",
+                        adapter.version()
+                    )));
+                }
+            }
+            adapters.insert(id, adapter);
         }
-        Self::from_resolved_workers(raw, paths, &workers)
+        Self::from_adapters(raw, paths, adapters)
     }
 
-    /// Validate an in-memory configuration with explicit CLI versions.
+    /// Construct from versions already resolved by a trusted in-process caller.
+    /// The file/CLI entry point uses `load` to check pins before private storage.
     pub fn from_config(raw: BridgeConfig) -> Result<Self, BridgeError> {
         let paths = raw.validate_paths_and_limits()?;
-        let workers = raw.worker_configs()?;
-        Self::from_resolved_workers(raw, paths, &workers)
+        let adapters = raw
+            .worker_configs()?
+            .into_iter()
+            .map(|(id, worker)| {
+                let adapter = adapters::build(&worker)
+                    .map_err(|err| BridgeError::config(format!("worker {id}: {}", err.message)))?;
+                Ok((id, adapter))
+            })
+            .collect::<Result<_, BridgeError>>()?;
+        Self::from_adapters(raw, paths, adapters)
     }
 
-    fn from_resolved_workers(
+    fn from_adapters(
         raw: BridgeConfig,
         paths: ValidatedPaths,
-        workers: &BTreeMap<String, WorkerConfig>,
+        adapters: BTreeMap<String, Arc<dyn Adapter>>,
     ) -> Result<Self, BridgeError> {
         let ValidatedPaths {
             workspaces,
             results_dir,
         } = paths;
-        let adapters: BTreeMap<_, _> = workers
-            .iter()
-            .map(|(id, worker)| {
-                let adapter = adapters::build(worker).map_err(|error| {
-                    BridgeError::config(format!("worker {id}: {}", error.message))
-                })?;
-                Ok((id.clone(), adapter))
-            })
-            .collect::<Result<_, BridgeError>>()?;
         let redactor = Arc::new(Redactor::from_env_names(&raw.secret_env));
 
         let mut hasher = Sha256::new();

@@ -2,7 +2,7 @@
 
 The local, unpublished [Harness Bridge adapter](xuanling-harness/README.md)
 adds a one-shot DSH subagent provider and blocking Blueprint tool, with native
-worker session persistence disabled. It is separate from the published bundle
+transcripts disabled or isolated according to the admitted worker policy. It is separate from the published bundle
 set below.
 
 English | [简体中文](README-ZH.md)
@@ -63,6 +63,8 @@ not replay unknown effects; optional TeamStage runs one Agent task as a native D
 
 ## Install
 
+These examples use the source release target `0.12.0`. Use the pins below after that release is published; for a registry installation of `0.11.2`, pin all XuanLing packages to `0.11.2` together.
+
 `dsh plugin` forwards to pnpm in the selected profile and installs from the public npm registry.
 Replace `web` with the profile you use.
 
@@ -70,8 +72,8 @@ Replace `web` with the profile you use.
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.11.2 \
-  @xuanling-rs/xuanling-dsh-skills@0.11.2
+  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.12.0
 dsh --profile web --dump-config
 dsh web
 ```
@@ -86,8 +88,8 @@ fails startup when it is missing and never falls back to DSH's working directory
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools@0.11.2 \
-  @xuanling-rs/xuanling-dsh-skills@0.11.2
+  @xuanling-rs/xuanling-dsh-tools@0.12.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.12.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
@@ -99,8 +101,8 @@ Same workspace-root requirement. This bundle disables the native `tool-fs` row; 
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools-replace@0.11.2 \
-  @xuanling-rs/xuanling-dsh-skills@0.11.2
+  @xuanling-rs/xuanling-dsh-tools-replace@0.12.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.12.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
@@ -108,8 +110,8 @@ dsh web
 ### Blueprint (optional)
 
 ```sh
-pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.11.2
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.11.2
+pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.12.0
 ```
 
 TeamStage needs the native Agent Teams profile enabled separately.
@@ -143,7 +145,7 @@ Install into the profile that serves the UI you use. `web` and `headless` are th
 and each keeps its own package set. Use `dsh plugin --profile <profile> list` to inspect installed
 plugins and `dsh plugin --profile <profile> remove <package>` to remove one; restart after a change.
 
-Profile-local `@xuanling-rs/xuanling-mcp@0.11.2` is installed by the selected runtime bundle and
+Profile-local `@xuanling-rs/xuanling-mcp@0.12.0` is installed by the selected runtime bundle and
 resolved from that profile's dependencies.
 
 ### Memory, files and Skills

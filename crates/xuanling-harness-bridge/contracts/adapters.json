@@ -7,7 +7,9 @@
     "Only the configured environment allowlist is forwarded to the worker; credential files are never opened.",
     "required_env lists worker environment variables that must be present in addition to the bridge baseline and explicit env_allowlist. The bridge never auto-forwards them; a missing required variable surfaces as a native worker failure, not a credential read or a silent fallback.",
     "A configured version below minimum_version is rejected with INCOMPATIBLE_CLI.",
-    "Native worker session/transcript persistence must be disabled by the fixed invocation. Otherwise submission rejects with NATIVE_SESSION_PERSISTENCE_UNSUPPORTED before acceptance/spawn. Optional final Markdown does not enable native sessions."
+    "At server startup, an explicit pin that would enable private Job storage must match the measured executable version. A stale pin is CONFIG_INVALID. Legacy no-scratch modes retain the trusted declaration.",
+    "doctor.verified_isolation lists the exact tested worker/OS/arch/version combinations. isolated_cli_version below is the first qualified CLI from the original capture, not a range or ceiling. The host-capabilities.json worker receipts record subsequent qualifications.",
+    "Unverified storage modes are rejected before acceptance. An admitted native mode disables transcripts or isolates files in a private Job directory. Saving a Markdown result never enables continuation."
   ],
   "adapters": [
     {
@@ -35,7 +37,7 @@
         "--skip-git-repo-check",
         "-"
       ],
-      "argv_notes": "The -s value is the configured sandbox (read-only, workspace-write or danger-full-access). --skip-git-repo-check is included when configured true (default true). Trusted configuration can add -m <model>, -c model_reasoning_effort=<effort>, and either --profile=<name> or --ignore-user-config. The final - reads the task from stdin. --ephemeral disables native session persistence. observed_argv and live_success_evidence describe historical captures before this policy. api_base_url supplies a trusted openai_base_url override. For 0.171.0 isolated resume, use the exact previous UUID and reapply the sandbox as a config override.",
+      "argv_notes": "The -s value is the configured sandbox (read-only, workspace-write or danger-full-access). --skip-git-repo-check is included when configured true (default true). Trusted configuration can add -m <model>, -c model_reasoning_effort=<effort>, and either --profile=<name> or --ignore-user-config. The final - reads the task from stdin. --ephemeral disables native session persistence. observed_argv and live_success_evidence describe historical captures before this policy. api_base_url supplies a trusted openai_base_url override. For qualified isolated Codex resume, use the exact previous UUID and reapply the sandbox as a config override.",
       "prompt_transport": "stdin",
       "terminal_success": {
         "rule": "exit code 0 AND a turn.completed event AND a non-empty item.completed agent_message text. A turn.failed event or a non-retry stream error event is a failure even when a partial agent message was printed. Exit 0 alone, or a final-looking message alone, is never success.",
@@ -200,7 +202,7 @@
       "native_session_policy": {
         "launch_allowed": true,
         "suppression_flag": null,
-        "evidence": "On the verified CLI only, the private DSH_HOME contains profiles and caches. Single-turn disables transcript, query and projection plugins. Multi-turn uses scoped JSONL and exact --session-id.",
+        "evidence": "On qualified CLIs only, the private DSH_HOME contains profiles and caches. Single-turn disables transcript, query and projection plugins. Multi-turn uses scoped JSONL and exact --session-id.",
         "single_turn": "disabled",
         "multi_turn": "isolated_temporary",
         "isolated_cli_version": "0.2.2-rc.5",
@@ -237,7 +239,7 @@
         "--cwd",
         "<workspace>"
       ],
-      "argv_notes": "For 0.18.0, the fixed mode excludes yolo. A follow-up adds --resume with the collected session ID before --prompt. The caller must explicitly supply any provider configuration allowed to the worker.",
+      "argv_notes": "In qualified ZCode modes, the fixed argv excludes yolo. A follow-up adds --resume with the collected session ID before --prompt. The caller must explicitly supply any provider configuration allowed to the worker.",
       "prompt_transport": "argv",
       "terminal_success": {
         "rule": "exit code 0 AND stdout parses as one JSON object with a non-empty response string. The installed headless CLI omits the type field in the ordinary path; type=result is also accepted, but any other explicit type is a native failure. Empty stdout with a non-zero exit is classified from stderr. Empty stdout with exit 0, or an object without response text, is STREAM_INCOMPLETE.",
@@ -286,7 +288,7 @@
       "native_session_policy": {
         "launch_allowed": true,
         "suppression_flag": null,
-        "evidence": "On the verified CLI only, storage and logs are under the Job root. The native SQLite file appears under the private HOME. Exact --resume loads only the Job session.",
+        "evidence": "On qualified CLIs only, storage and logs are under the Job root. The native SQLite file appears under the private HOME. Exact --resume loads only the Job session.",
         "single_turn": "isolated_temporary",
         "multi_turn": "isolated_temporary",
         "isolated_cli_version": "0.18.0",

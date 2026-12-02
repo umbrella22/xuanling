@@ -50,6 +50,16 @@ ZCode projection from the same source commit.
 
 ### Added
 
+- Harness Bridge contract v2 distinguishes this 0.12.0 source build from
+  the 0.11.2 four-tool npm binary. After reading a suspended turn, a controller
+  can settle with `harness_finish({job_id, receipt_only: true})` without
+  receiving the answer again. Full replies and saved Markdown remain unchanged.
+- Pending DSH waits include per-turn event and completed-step counts. Bridge
+  `doctor` lists the exact platform/CLI isolation matrix. macOS arm64 adds
+  isolated Codex 0.172.0 and ZCode 0.18.3 alongside the earlier verified
+  versions; this does not admit intermediate versions or qualify other targets.
+  A stale CLI pin cannot enable private Job storage at server startup.
+
 - `ToolkitConfig::process_cleanup_timeout`, `ToolkitConfig::validate`,
   `ToolkitState::try_new` and `ToolkitState::process_cleanup_timeout`. The
   `xuanling-mcp` binary maps `XUANLING_PROCESS_CLEANUP_TIMEOUT_MS` onto it and

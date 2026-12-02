@@ -24,6 +24,17 @@ fn health(process: &mut support::McpProcess) -> serde_json::Value {
     support::tool_structured(&response).clone()
 }
 
+fn doctor_report(config: &Path, expected_exit: i32) -> serde_json::Value {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_harness-bridge"))
+        .args(["doctor", "--config"])
+        .arg(config)
+        .output()
+        .unwrap();
+    let report = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(expected_exit), "{report}");
+    report
+}
+
 #[test]
 fn topology_a_tool_contract_has_exactly_six_control_tools() {
     let temp = tempfile::tempdir().expect("temp dir");
@@ -65,6 +76,18 @@ fn topology_a_tool_contract_has_exactly_six_control_tools() {
         "harness_submit must require instance_id: {required:?}"
     );
     assert_eq!(submit["inputSchema"]["type"].as_str(), Some("object"));
+    let finish = tools
+        .iter()
+        .find(|tool| tool["name"] == "harness_finish")
+        .unwrap();
+    assert_eq!(
+        finish["inputSchema"]["properties"]["receipt_only"]["type"],
+        "boolean"
+    );
+    assert_eq!(
+        finish["inputSchema"]["required"],
+        serde_json::json!(["job_id"])
+    );
 
     let status = server.shutdown();
     assert!(status.success(), "bridge exited uncleanly: {status}");
@@ -106,6 +129,7 @@ fn health_reports_instance_limits_and_capabilities() {
     assert!(limits["consumption_budget"].is_null());
 
     let capabilities = &health["capabilities"];
+    assert_eq!(capabilities["finish_receipt_only"], true);
     for key in [
         "persistent_state",
         "cross_instance_dedupe",
@@ -253,6 +277,93 @@ fn unknown_tools_and_malformed_arguments_are_invalid_params() {
     assert!(status.success(), "bridge exited uncleanly: {status}");
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn doctor_and_health_agree_on_normalized_version_pins() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = tempfile::tempdir().unwrap();
+    let codex = temp.path().join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 'codex-cli 0.172.0'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let dsh = temp.path().join("fixture-dsh");
+    symlink(support::fake_worker(), &dsh).unwrap();
+    let path = temp.path().join("bridge.json");
+    std::fs::write(&path, serde_json::json!({
+        "workers": {
+            "bare": {"kind": "codex", "program": codex, "version": "0.172.0", "ignore_user_config": true},
+            "banner": {"kind": "codex", "program": codex, "version": "codex-cli 0.172.0", "ignore_user_config": true},
+            "seek": {"kind": "dsh", "program": dsh, "version": "v0.2.2-rc.5"}
+        }
+    }).to_string()).unwrap();
+
+    let report = doctor_report(&path, 0);
+    assert_eq!(report["ok"], true);
+    let mut server = support::McpProcess::start(&path);
+    server.initialize();
+    let health = health(&mut server);
+    let workers = health["workers"].as_array().unwrap();
+    for (id, token) in [
+        ("bare", "0.172.0"),
+        ("banner", "0.172.0"),
+        ("seek", "0.2.2-rc.5"),
+    ] {
+        let check = &report["workers"][id];
+        let worker = workers.iter().find(|worker| worker["id"] == id).unwrap();
+        assert_eq!(check["version_matches"], true, "{id}");
+        assert_eq!(check["detected_version"], token, "{id}");
+        assert_eq!(worker["version"], check["detected_version"], "{id}");
+        assert_eq!(worker["submittable"], true, "{id}");
+        assert_eq!(worker["continuable"], true, "{id}");
+        for field in [
+            "submittable",
+            "continuable",
+            "session_policy",
+            "continuation_session_policy",
+        ] {
+            assert_eq!(worker[field], check[field], "{id}.{field}");
+        }
+    }
+    assert!(server.shutdown().success());
+}
+
+#[test]
+fn doctor_preserves_measured_capabilities_for_invalid_or_stale_pins() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("bridge.json");
+    let qualified = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    for pin in ["not-a-version", "codex-cli 0.172.0"] {
+        std::fs::write(&path, serde_json::json!({
+            "workers": {"review": {
+                "kind": "codex", "program": support::fake_worker(), "ignore_user_config": true, "version": pin
+            }}
+        }).to_string()).unwrap();
+        let report = doctor_report(&path, 1);
+        let check = &report["workers"]["review"];
+        assert_eq!(report["ok"], false, "{pin}");
+        assert_eq!(check["version_matches"], false, "{pin}");
+        assert_eq!(check["detected_version"], "0.171.0", "{pin}");
+        assert_eq!(check["submittable"], true, "{pin}");
+        assert_eq!(check["continuable"], qualified, "{pin}");
+        assert!(check.get("probe_error").is_none(), "{check}");
+
+        if pin == "not-a-version" || qualified {
+            let startup = std::process::Command::new(env!("CARGO_BIN_EXE_harness-bridge"))
+                .arg("--config")
+                .arg(&path)
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&startup.stderr);
+            assert_eq!(startup.status.code(), Some(2), "{pin}: {error}");
+            assert!(error.contains("CONFIG_INVALID"), "{pin}: {error}");
+        }
+    }
+}
+
 #[test]
 fn named_worker_probes_and_projects_only_job_metadata() {
     use serde_json::json;
@@ -277,6 +388,31 @@ fn named_worker_probes_and_projects_only_job_metadata() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let doctor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doctor["os"], std::env::consts::OS);
+    assert_eq!(doctor["arch"], std::env::consts::ARCH);
+    // An admission row needs public evidence for that exact worker, platform
+    // and CLI version. Historical receipts can outlive a withdrawn admission.
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../contracts/host-capabilities.json")).unwrap();
+    let runs = evidence["native_worker_loopback"]["runs"]
+        .as_array()
+        .unwrap();
+    let matrix = doctor["verified_isolation"].as_array().unwrap();
+    assert!(!matrix.is_empty());
+    for row in matrix {
+        let worker = row["worker"].as_str().unwrap();
+        let target = format!(
+            "{}-{}",
+            row["os"].as_str().unwrap(),
+            row["arch"].as_str().unwrap()
+        );
+        assert!(
+            runs.iter().any(|run| run["status"] == "passed"
+                && run["receipt"]["platform"] == target
+                && run["workers"][worker] == row["version"]),
+            "missing qualification receipt: {row}"
+        );
+    }
     assert_eq!(
         doctor["workers"]["codex-review"]["detected_version"],
         "0.171.0"
@@ -329,6 +465,10 @@ fn named_worker_probes_and_projects_only_job_metadata() {
         );
         let wait = support::tool_structured(&response);
         assert_eq!(wait["state"], "pending");
+        assert!(
+            wait.get("steps_completed").is_none(),
+            "Codex does not report DSH steps"
+        );
         assert!(!wait.to_string().contains("PROCESS-ONLY-MARKER"));
         if wait["protocol_events_seen"] == 1 {
             assert!(wait["job_elapsed_ms"].is_u64());
@@ -448,6 +588,152 @@ fn topology_a_cross_review_releases_slot_and_finishes_once() {
     let replay = support::call_tool(&mut server, "harness_finish", json!({"job_id":job}));
     assert_eq!(support::tool_structured(&replay), final_result);
     assert_eq!(std::fs::read_dir(&results).unwrap().count(), 1);
+    assert!(server.shutdown().success());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn compact_finish_preserves_full_result_and_report() {
+    use serde_json::{Value, json};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("bridge.json");
+    std::fs::write(&path, json!({
+        "workspaces":{"test":temp.path()}, "results_dir":temp.path(),
+        "adapters":{"codex":{"program":support::fake_worker(),"version":"0.171.0","ignore_user_config":true}}
+    }).to_string()).unwrap();
+    let mut server = support::McpProcess::start(&path);
+    server.initialize();
+    let instance = health(&mut server)["instance_id"].clone();
+    let answer = "receipt-canary. ".repeat(1024);
+    let response = support::call_tool(
+        &mut server,
+        "harness_submit",
+        json!({
+            "instance_id":instance, "request_id":"compact", "workspace_id":"test", "adapter":"codex",
+            "continuable":true, "save_result":true,
+            "prompt":json!({"scenario":"session","text":answer}).to_string()
+        }),
+    );
+    let job = support::tool_structured(&response)["job_id"].clone();
+    let wait = support::call_tool(&mut server, "harness_wait", json!({"job_id":job}));
+    assert_eq!(
+        support::tool_structured(&wait)["turn_result"]["worker_output"],
+        answer
+    );
+    let compact = json!({"job_id":job,"receipt_only":true});
+    let receipt = support::call_tool(&mut server, "harness_finish", compact.clone());
+    let compact_bytes = server.last_response_bytes;
+    assert!(
+        receipt["error"].is_null(),
+        "compact finish rejected: {receipt}"
+    );
+    let facts = support::tool_structured(&receipt);
+    assert_eq!(facts["cleanup"]["confirmed"], true);
+    assert_eq!(facts["output_complete"], true);
+    assert!(facts.get("worker_final_output").is_none());
+    assert!(!receipt.to_string().contains("receipt-canary"));
+    let fallback: Value =
+        serde_json::from_str(receipt["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(&fallback, facts);
+    let full = support::call_tool(&mut server, "harness_finish", json!({"job_id":job}));
+    let full_bytes = server.last_response_bytes;
+    let full_fallback: Value =
+        serde_json::from_str(full["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(full_fallback["worker_final_output"], answer);
+    let mut full_facts = support::tool_structured(&full).clone();
+    assert_eq!(
+        full_facts
+            .as_object_mut()
+            .unwrap()
+            .remove("worker_final_output"),
+        Some(json!(answer))
+    );
+    assert_eq!(&full_facts, facts);
+    let again = support::call_tool(&mut server, "harness_finish", compact);
+    assert_eq!(support::tool_structured(&again), facts);
+    let report = std::fs::read_to_string(facts["report_path"].as_str().unwrap()).unwrap();
+    assert!(report.contains(&answer));
+    assert!(full_bytes - compact_bytes >= answer.len() * 2);
+    eprintln!(
+        "finish answer bytes (structured/text): full={0}/{0}, receipt=0/0; JSON-RPC frame bytes (no newline): full={full_bytes}, receipt={compact_bytes}",
+        answer.len()
+    );
+    assert!(server.shutdown().success());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn dsh_pending_counts_native_envelopes_and_step_ends_without_text() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("bridge.json");
+    let release = temp.path().join("release");
+    let program = temp.path().join("fixture-dsh");
+    std::os::unix::fs::symlink(support::fake_worker(), &program).unwrap();
+    std::fs::write(&path, json!({
+        "workspaces":{"test":temp.path()}, "adapters":{"dsh":{"program":program,"version":"0.2.2-rc.5"}}
+    }).to_string()).unwrap();
+    let mut server = support::McpProcess::start(&path);
+    server.initialize();
+    let instance = health(&mut server)["instance_id"].clone();
+    let first = support::call_tool(
+        &mut server,
+        "harness_submit",
+        json!({
+            "instance_id":instance, "request_id":"steps", "adapter":"dsh", "workspace_id":"test",
+            "continuable":true, "prompt":json!({"release":release,"steps":2}).to_string()
+        }),
+    );
+    let job = support::tool_structured(&first)["job_id"].clone();
+    for turn in 1..=2 {
+        let steps = 3 - turn;
+        if turn == 2 {
+            let follow = support::call_tool(
+                &mut server,
+                "harness_continue",
+                json!({
+                    "job_id":job, "request_id":"fewer-steps",
+                    "prompt":json!({"release":release,"steps":steps}).to_string()
+                }),
+            );
+            assert_eq!(support::tool_structured(&follow)["turn"], turn);
+        }
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            let pending = support::call_tool(
+                &mut server,
+                "harness_wait",
+                json!({"job_id":job,"wait_ms":30}),
+            );
+            let facts = support::tool_structured(&pending);
+            assert_eq!(facts["state"], "pending");
+            assert_eq!(facts["turn"], turn);
+            assert!(!pending.to_string().contains("DSH-PRIVATE-MARKER"));
+            if facts["protocol_events_seen"] == 2 + steps * 2 && facts["steps_completed"] == steps {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < limit,
+                "incorrect DSH counters: {facts}"
+            );
+        }
+        std::fs::write(&release, "").unwrap();
+        let done = support::call_tool(&mut server, "harness_wait", json!({"job_id":job}));
+        let done = support::tool_structured(&done);
+        assert_eq!(done["state"], "turn_ready");
+        assert_eq!(done["turn_result"]["worker_output"], "OK");
+        assert!(done.get("steps_completed").is_none());
+        std::fs::remove_file(&release).unwrap();
+    }
+    let finish = support::call_tool(
+        &mut server,
+        "harness_finish",
+        json!({"job_id":job,"receipt_only":true}),
+    );
+    assert_eq!(
+        support::tool_structured(&finish)["cleanup"]["confirmed"],
+        true
+    );
     assert!(server.shutdown().success());
 }
 

@@ -40,9 +40,57 @@ pub enum NativeSessionPolicy {
     Unsupported,
 }
 
-// New native storage policies were exercised against the installed Apple
-// Silicon builds. Other targets keep their previous single-turn admission.
-const VERIFIED_ISOLATION_TARGET: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+/// Native storage/continuation evidence is specific to an executable version
+/// and target. A successful --version probe alone cannot qualify a new tuple.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct IsolationTuple {
+    pub worker: &'static str,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub version: &'static str,
+}
+
+pub(crate) const VERIFIED_ISOLATION: &[IsolationTuple] = &[
+    IsolationTuple {
+        worker: "codex",
+        os: "macos",
+        arch: "aarch64",
+        version: "0.171.0",
+    },
+    IsolationTuple {
+        worker: "codex",
+        os: "macos",
+        arch: "aarch64",
+        version: "0.172.0",
+    },
+    IsolationTuple {
+        worker: "dsh",
+        os: "macos",
+        arch: "aarch64",
+        version: "0.2.2-rc.5",
+    },
+    IsolationTuple {
+        worker: "zcode",
+        os: "macos",
+        arch: "aarch64",
+        version: "0.18.0",
+    },
+    IsolationTuple {
+        worker: "zcode",
+        os: "macos",
+        arch: "aarch64",
+        version: "0.18.3",
+    },
+];
+
+fn isolation_verified(worker: &str, version: &str) -> bool {
+    VERIFIED_ISOLATION.iter().any(|row| {
+        row.worker == worker
+            && row.version == version
+            && row.os == std::env::consts::OS
+            && row.arch == std::env::consts::ARCH
+    })
+}
 
 pub struct TurnContext<'a> {
     pub continuable: bool,
@@ -212,9 +260,11 @@ pub(crate) fn require_submission(
 }
 
 pub(crate) fn resolved_version(version: Option<&str>) -> Result<&str, BridgeError> {
-    version.ok_or_else(|| {
+    let version = version.ok_or_else(|| {
         BridgeError::config("adapter version must be resolved before building the runtime")
-    })
+    })?;
+    crate::doctor::version_token(version)
+        .ok_or_else(|| BridgeError::config("adapter version must contain a semantic version"))
 }
 
 /// Version prefix used for a coarse compatibility check. The configured

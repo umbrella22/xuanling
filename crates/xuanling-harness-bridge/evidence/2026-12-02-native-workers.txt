@@ -1,0 +1,54 @@
+Local worker qualification on 2026-12-02 (+08:00); macos-aarch64.
+Bridge 0.12.0 working-tree build; exact base revision and binary digest in host-capabilities.json.
+Command: python3 scripts/harness-bridge/qualify-native-macos.py; fixture-only provider and private test homes.
+
+Run 1
+positive MCP child canary started
+negotiated 2025-06-18
+bridge version 0.12.0
+admission [('code', '0.172.0', 'disabled', 'isolated_temporary'), ('seek', '0.2.2-rc.5', 'disabled', 'isolated_temporary'), ('z', '0.18.3', 'isolated_temporary', 'isolated_temporary')]
+code single {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0}
+seek single {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 13}
+z single {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0, 'total_tokens': 13}
+code multi and cross-review, exact-ID history, compact/full settlement, scratch files 65 turn usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0} total usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 20, 'output_tokens': 6, 'reasoning_output_tokens': 0}
+seek multi and cross-review, exact-ID history, compact/full settlement, scratch files 10 turn usage {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 13} total usage {'input_tokens': 20, 'output_tokens': 6, 'total_tokens': 26}
+z multi and cross-review, exact-ID history, compact/full settlement, scratch files 1188 turn usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0, 'total_tokens': 13} total usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 20, 'output_tokens': 6, 'reasoning_output_tokens': 0, 'total_tokens': 26}
+DSH question envelope suspended; finish rejected; follow-up answered
+orderly shutdown cleaned a suspended native Job
+negotiated 2025-06-18
+negotiated 2025-06-18
+SIGKILL left isolated scratch; fresh bridge rejected the old Job
+
+Run 2
+positive MCP child canary started
+negotiated 2025-06-18
+bridge version 0.12.0
+admission [('code', '0.172.0', 'disabled', 'isolated_temporary'), ('seek', '0.2.2-rc.5', 'disabled', 'isolated_temporary'), ('z', '0.18.3', 'isolated_temporary', 'isolated_temporary')]
+code single {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0}
+seek single {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 13}
+z single {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0, 'total_tokens': 13}
+code multi and cross-review, exact-ID history, compact/full settlement, scratch files 65 turn usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0} total usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 20, 'output_tokens': 6, 'reasoning_output_tokens': 0}
+seek multi and cross-review, exact-ID history, compact/full settlement, scratch files 10 turn usage {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 13} total usage {'input_tokens': 20, 'output_tokens': 6, 'total_tokens': 26}
+z multi and cross-review, exact-ID history, compact/full settlement, scratch files 1188 turn usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0, 'total_tokens': 13} total usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 20, 'output_tokens': 6, 'reasoning_output_tokens': 0, 'total_tokens': 26}
+DSH question envelope suspended; finish rejected; follow-up answered
+orderly shutdown cleaned a suspended native Job
+negotiated 2025-06-18
+negotiated 2025-06-18
+SIGKILL left isolated scratch; fresh bridge rejected the old Job
+
+Run 3
+positive MCP child canary started
+negotiated 2025-06-18
+bridge version 0.12.0
+admission [('code', '0.172.0', 'disabled', 'isolated_temporary'), ('seek', '0.2.2-rc.5', 'disabled', 'isolated_temporary'), ('z', '0.18.3', 'isolated_temporary', 'isolated_temporary')]
+code single {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0}
+seek single {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 13}
+z single {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0, 'total_tokens': 13}
+code multi and cross-review, exact-ID history, compact/full settlement, scratch files 67 turn usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0} total usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 20, 'output_tokens': 6, 'reasoning_output_tokens': 0}
+seek multi and cross-review, exact-ID history, compact/full settlement, scratch files 10 turn usage {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 13} total usage {'input_tokens': 20, 'output_tokens': 6, 'total_tokens': 26}
+z multi and cross-review, exact-ID history, compact/full settlement, scratch files 1188 turn usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 10, 'output_tokens': 3, 'reasoning_output_tokens': 0, 'total_tokens': 13} total usage {'cache_write_input_tokens': 0, 'cached_input_tokens': 0, 'input_tokens': 20, 'output_tokens': 6, 'reasoning_output_tokens': 0, 'total_tokens': 26}
+DSH question envelope suspended; finish rejected; follow-up answered
+orderly shutdown cleaned a suspended native Job
+negotiated 2025-06-18
+negotiated 2025-06-18
+SIGKILL left isolated scratch; fresh bridge rejected the old Job

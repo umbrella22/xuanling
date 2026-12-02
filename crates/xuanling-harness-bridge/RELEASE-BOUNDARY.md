@@ -33,7 +33,9 @@ The bridge returns a bounded current turn while the job is suspended and a
 `FinalResult` at settlement. The latter carries the native terminal status,
 selected output, delivery diagnostics, exit code, process and applicable
 directory cleanup, and an optional Markdown report path. Worker activity and
-available usage are numeric. Native session IDs stay in the instance.
+available usage are numeric. A receipt-only finish omits the selected answer
+from that reply; it does not modify the stored result or any report. Native
+session IDs stay in the instance.
 
 It does not evaluate the answer, verify claims such as "tests passed", decide
 that work is accepted, or derive the next task. `completed` means the worker's

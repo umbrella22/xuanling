@@ -9,22 +9,24 @@ Linux x64 (glibc 2.35+) and Windows x64. The launcher installs the matching
 platform package automatically. The bridge remains experimental; publishing
 these packages does not imply acceptance of every worker or controller host.
 
-The bridge binary in this checkout exposes contract version 2. Files and sessions
-are managed by the binary. A controller uses `harness_wait` for the current
-turn, `harness_continue` for a follow-up and `harness_finish` for settlement.
-Installed packages can be checked with `harness_health`.
+This source release target is **0.12.0** (contract v2, six tools). The
+published 0.11.2 artifact is contract v1 (four tools). On a running server,
+read `harness_health.bridge_version`, `contract_version` and the capability
+flags rather than inferring behavior from the launcher.
 
 ## Usage
+
+To run the historical v1 artifact:
 
 ```sh
 npx @xuanling-rs/harness-bridge@0.11.2 --config /absolute/path/to/bridge-config.json
 ```
 
-From a checkout, build the binary first:
+For v2 before publication, run the exact binary built from this checkout:
 
 ```sh
 cargo build -p xuanling-harness-bridge
-node npm/packages/harness-bridge/bin/harness-bridge.js --config /absolute/path/to/bridge-config.json
+./target/debug/harness-bridge --config /absolute/path/to/bridge-config.json
 ```
 
 The binary speaks MCP over stdio. stdout carries protocol framing only; put
@@ -58,11 +60,16 @@ the crate documentation:
 - `crates/xuanling-harness-bridge/RELEASE-BOUNDARY.md`
 
 The Rust crate is not published to crates.io. Native executables do not carry
-Developer ID or Authenticode signatures. Codex workers use `--ephemeral` and
-Claude workers use `--no-session-persistence`. DSH and ZCode worker execution
-currently returns `NATIVE_SESSION_PERSISTENCE_UNSUPPORTED`; DSH may still act
-as a controller. The separate local DSH integration package is not part of
-this npm release.
+Developer ID or Authenticode signatures. In v2, `harness-bridge doctor --config
+/absolute/path/to/bridge-config.json` shows qualified isolation tuples and
+each named worker's single-turn and continuation policies. DSH and ZCode
+are admitted only for verified modes; installing a platform package does
+not qualify every worker on it. Select the worker by ID in `harness_submit`.
+Omit `wait_ms` if the host can keep the call open; otherwise use a long
+window below its RPC timeout and wait again on the same job. After reading
+the last turn, `harness_finish` with `receipt_only: true` omits the answer
+without changing cleanup or the report. The local DSH one-shot integration
+is separate from this npm package.
 
 ## Maintainer publishing
 

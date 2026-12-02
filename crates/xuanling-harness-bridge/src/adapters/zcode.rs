@@ -30,7 +30,6 @@ use crate::session::NativeSessionId;
 use crate::task::FrozenTask;
 
 const MINIMUM_VERSION: (u64, u64, u64) = (0, 17, 0);
-const ISOLATED_VERSION: &str = "0.18.0";
 const MODES: &[&str] = &["build", "edit", "plan", "guarded"];
 /// ZCode receives the task in argv. Keep well below the smallest supported
 /// platform limit (Linux MAX_ARG_STRLEN is 128 KiB for one argument).
@@ -97,7 +96,7 @@ impl Adapter for ZcodeAdapter {
     }
 
     fn session_policy(&self, _continuable: bool) -> NativeSessionPolicy {
-        if super::VERIFIED_ISOLATION_TARGET && self.version == ISOLATED_VERSION {
+        if super::isolation_verified(self.id(), &self.version) {
             NativeSessionPolicy::IsolatedTemporary
         } else {
             NativeSessionPolicy::Unsupported

@@ -73,8 +73,9 @@ redact it from worker text.
 The bridge does not forward arbitrary environment variables, does not log
 environment values and does not include them in tool results.
 
-Probes for `doctor` and omitted CLI versions pass only the baseline environment
-to the configured executable. Doctor reports `env_allowlist` entries with
+Probes for `doctor`, omitted CLI versions and pins that enable private Job
+storage pass only the baseline environment to the configured executable. A
+pin mismatch in an admitted private mode rejects the startup configuration. Doctor reports `env_allowlist` entries with
 presence flags. The probe returns the parsed version and discards stderr.
 
 ## No credential-file access

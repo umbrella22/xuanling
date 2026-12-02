@@ -347,6 +347,8 @@ pub struct McpProcess {
     stdin: Option<std::process::ChildStdin>,
     lines: std::sync::mpsc::Receiver<String>,
     next_id: u64,
+    /// Actual UTF-8 bytes of the last matching stdout frame, excluding its newline.
+    pub last_response_bytes: usize,
     finished: bool,
 }
 
@@ -401,6 +403,7 @@ impl McpProcess {
             stdin: Some(stdin),
             lines,
             next_id: 0,
+            last_response_bytes: 0,
             finished: false,
         }
     }
@@ -444,6 +447,7 @@ impl McpProcess {
             let value: serde_json::Value = serde_json::from_str(&line)
                 .unwrap_or_else(|error| panic!("non-JSON line on stdout: {line:?} ({error})"));
             if value.get("id").and_then(serde_json::Value::as_u64) == Some(id) {
+                self.last_response_bytes = line.len();
                 return value;
             }
         }

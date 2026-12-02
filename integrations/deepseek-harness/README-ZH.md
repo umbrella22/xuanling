@@ -55,6 +55,8 @@ Agent task、Approval、Condition、Join 与 Output 节点，绑定 DSH 现有 A
 
 ## 安装
 
+以下示例使用源码的待发布版本 `0.12.0`，发布后再用这些版本号安装。若安装已发布的 `0.11.2`，请将所有 XuanLing 包统一固定为 `0.11.2`。
+
 `dsh plugin` 会把参数转发给所选 profile 中的 pnpm，并从公开 npm registry 安装。请把 `web`
 换成你使用的 profile。
 
@@ -62,8 +64,8 @@ Agent task、Approval、Condition、Join 与 Output 节点，绑定 DSH 现有 A
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.11.2 \
-  @xuanling-rs/xuanling-dsh-skills@0.11.2
+  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.12.0
 dsh --profile web --dump-config
 dsh web
 ```
@@ -78,8 +80,8 @@ dsh web
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools@0.11.2 \
-  @xuanling-rs/xuanling-dsh-skills@0.11.2
+  @xuanling-rs/xuanling-dsh-tools@0.12.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.12.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
@@ -91,8 +93,8 @@ dsh web
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools-replace@0.11.2 \
-  @xuanling-rs/xuanling-dsh-skills@0.11.2
+  @xuanling-rs/xuanling-dsh-tools-replace@0.12.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.12.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
@@ -100,8 +102,8 @@ dsh web
 ### Blueprint（可选）
 
 ```sh
-pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.11.2
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.11.2
+pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.12.0
 ```
 
 TeamStage 还需要单独启用原生 Agent Teams profile。
@@ -110,9 +112,8 @@ TeamStage 还需要单独启用原生 Agent Teams profile。
 
 [xuanling-harness](xuanling-harness/README.md) 是尚未发布的本地包，提供标准 DSH 单次子代理
 provider 和等待最终结果的 `harness_run` 工具。Blueprint 可以用显式 `toolBindings` 授予节点
-调用它的能力。Worker 原生会话保存必须关闭；当前 Codex、Claude 有关闭参数，DSH、ZCode
-worker 在补齐已验证方式前拒绝启动。DSH 作为控制端继续可用。此适配层不提供 TeamStage
-所需的续聊或成员消息能力。
+调用它的能力。是否允许派单取决于 Bridge 的版本、平台及 worker 的会话策略；合同 v2 也允许已验证的
+Job 私有临时存储。此适配层仍只发单轮；多轮走独立 Bridge MCP，不提供 TeamStage 的成员消息。
 
 ## 快速开始
 
@@ -143,7 +144,7 @@ worker 在补齐已验证方式前拒绝启动。DSH 作为控制端继续可用
 package 集合。用 `dsh plugin --profile <profile> list` 查看已安装插件，用
 `dsh plugin --profile <profile> remove <package>` 移除；变更后重启。
 
-所选 runtime bundle 会把 `@xuanling-rs/xuanling-mcp@0.11.2` 安装到 profile 内，
+所选 runtime bundle 会把 `@xuanling-rs/xuanling-mcp@0.12.0` 安装到 profile 内，
 并从该 profile 的依赖中解析运行时。
 
 ### Memory、文件与 Skill

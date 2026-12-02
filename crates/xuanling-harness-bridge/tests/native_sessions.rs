@@ -92,6 +92,55 @@ fn unverified_native_persistence_policy_rejects_before_job_acceptance() {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[tokio::test]
+async fn stale_version_pin_cannot_enable_private_session_policy() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("bridge.json");
+    // The fixture reports 0.171.0; a stale declaration of another qualified
+    // build must not stand in for the executable actually being launched.
+    std::fs::write(&path, serde_json::json!({
+        "workers": {"review": {"kind":"codex", "program":env!("CARGO_BIN_EXE_harness-bridge-fake-worker"),
+                                "version":"0.172.0", "ignore_user_config":true}}
+    }).to_string()).unwrap();
+    let error = RuntimeConfig::load(Some(&path))
+        .await
+        .err()
+        .expect("stale isolated CLI pin admitted");
+    assert_eq!(error.code.as_str(), "CONFIG_INVALID");
+    assert!(
+        error.message.contains("review")
+            && error.message.contains("0.172.0")
+            && error.message.contains("0.171.0"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_version_pin_is_rejected_by_both_runtime_constructors() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("bridge.json");
+    let raw = serde_json::json!({
+        "adapters": {"codex": {
+            "program": env!("CARGO_BIN_EXE_harness-bridge-fake-worker"),
+            "version": "not-a-version"
+        }}
+    });
+    std::fs::write(&path, raw.to_string()).unwrap();
+    for (entry, result) in [
+        ("load", RuntimeConfig::load(Some(&path)).await),
+        (
+            "from_config",
+            RuntimeConfig::from_config(serde_json::from_value(raw).unwrap()),
+        ),
+    ] {
+        let error = result
+            .err()
+            .unwrap_or_else(|| panic!("{entry} accepted an invalid pin"));
+        assert_eq!(error.code.as_str(), "CONFIG_INVALID", "{entry}");
+    }
+}
+
 #[test]
 fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
     use xuanling_harness_bridge::adapters::NativeSessionPolicy::*;
@@ -102,11 +151,16 @@ fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
         "workspaces": {"test": dir.path()},
         "workers": {
             "isolated-codex": {"kind":"codex", "program":program, "version":"0.171.0", "ignore_user_config":true},
+            "new-codex": {"kind":"codex", "program":program, "version":"codex-cli 0.172.0", "ignore_user_config":true},
+            "unverified-codex": {"kind":"codex", "program":program, "version":"0.172.1", "ignore_user_config":true},
             "ambient-codex": {"kind":"codex", "program":program, "version":"0.171.0"},
             "old-codex": {"kind":"codex", "program":program, "version":"0.165.0", "ignore_user_config":true},
-            "seek": {"kind":"dsh", "program":program, "version":"0.2.2-rc.5"},
+            "seek": {"kind":"dsh", "program":program, "version":"v0.2.2-rc.5"},
+            "unverified-seek": {"kind":"dsh", "program":program, "version":"0.2.2-rc.6"},
             "z": {"kind":"zcode", "runner":program, "script":program, "version":"0.18.0", "mode":"plan"},
-            "review": {"kind":"claude", "program":program, "version":"2.1.311"}
+            "new-z": {"kind":"zcode", "runner":program, "script":program, "version":"v0.18.3", "mode":"plan"},
+            "unverified-z": {"kind":"zcode", "runner":program, "script":program, "version":"0.18.2", "mode":"plan"},
+            "review": {"kind":"claude", "program":program, "version":"2.1.311 (Claude Code)"}
         }
     })).unwrap();
     let registry = Registry::new(Arc::new(RuntimeConfig::from_config(raw).unwrap()));
@@ -116,19 +170,26 @@ fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
     } else {
         Unsupported
     };
-    for (id, single, multi) in [
-        ("isolated-codex", Disabled, resume),
-        ("ambient-codex", Disabled, Unsupported),
-        ("old-codex", Disabled, Unsupported),
+    for (id, version, single, multi) in [
+        ("isolated-codex", "0.171.0", Disabled, resume),
+        ("new-codex", "0.172.0", Disabled, resume),
+        ("unverified-codex", "0.172.1", Disabled, Unsupported),
+        ("ambient-codex", "0.171.0", Disabled, Unsupported),
+        ("old-codex", "0.165.0", Disabled, Unsupported),
         (
             "seek",
+            "0.2.2-rc.5",
             if verified { Disabled } else { Unsupported },
             resume,
         ),
-        ("z", resume, resume),
-        ("review", Disabled, Unsupported),
+        ("z", "0.18.0", resume, resume),
+        ("new-z", "0.18.3", resume, resume),
+        ("unverified-z", "0.18.2", Unsupported, Unsupported),
+        ("unverified-seek", "0.2.2-rc.6", Unsupported, Unsupported),
+        ("review", "2.1.311", Disabled, Unsupported),
     ] {
         let adapter = registry.config.adapter(id).unwrap();
+        assert_eq!(adapter.version(), version, "{id}");
         assert_eq!(adapter.session_policy(false), single, "{id} single turn");
         assert_eq!(adapter.session_policy(true), multi, "{id} continuation");
     }

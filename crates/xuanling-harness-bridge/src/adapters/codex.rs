@@ -84,7 +84,7 @@ impl CodexAdapter {
     }
 
     fn isolated_mode(&self) -> bool {
-        super::VERIFIED_ISOLATION_TARGET && self.version == "0.171.0" && self.ignore_user_config
+        self.ignore_user_config && super::isolation_verified(self.id(), &self.version)
     }
 }
 

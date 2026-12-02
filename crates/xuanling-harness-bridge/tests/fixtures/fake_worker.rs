@@ -11,9 +11,45 @@ use std::time::Duration;
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("exec") => codex_fixture(),
+        Some("--profile") if std::env::args().nth(2).as_deref() == Some("headless") => {
+            let request: serde_json::Value = serde_json::from_reader(std::io::stdin()).unwrap();
+            let release = std::path::Path::new(request["release"].as_str().unwrap());
+            emit(r#"{"type":"session","sessionId":"dsh-fixture-session"}"#);
+            emit(r#"{"type":"thinking","text":"DSH-PRIVATE-MARKER"}"#);
+            for _ in 0..request["steps"].as_u64().unwrap() {
+                emit(r#"{"type":"status","phase":"step_start"}"#);
+                emit(r#"{"type":"status","phase":"step_end"}"#);
+            }
+            let limit = std::time::Instant::now() + Duration::from_secs(10);
+            while !release.exists() {
+                assert!(
+                    std::time::Instant::now() < limit,
+                    "DSH fixture not released"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            emit(r#"{"type":"status","phase":"turn_end","reason":{"kind":"completed"}}"#);
+            emit_final("OK");
+            return;
+        }
         Some("--version") => {
             assert!(std::env::var_os("BRIDGE_PROBE_TEST_SECRET").is_none());
-            println!("codex-cli 0.171.0");
+            if std::env::args_os()
+                .next()
+                .as_deref()
+                .and_then(|arg| std::path::Path::new(arg).file_name())
+                .is_some_and(|name| name == "fixture-dsh")
+            {
+                println!("dsh 0.2.2-rc.5");
+            } else {
+                println!("codex-cli 0.171.0");
+            }
+            return;
+        }
+        // The real ZCode version probe invokes the configured runner with
+        // the CLI script path before --version.
+        Some(_) if std::env::args().nth(2).as_deref() == Some("--version") => {
+            println!("0.18.0");
             return;
         }
         _ => {}

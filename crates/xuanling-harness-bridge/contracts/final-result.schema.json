@@ -52,7 +52,7 @@
     },
     "worker_final_output": {
       "type": "string",
-      "description": "Bounded worker final answer. Omitted when no final answer was produced. Redaction or truncation is reported by redacted and output_complete, never by presenting altered text as complete."
+      "description": "Bounded worker final answer. Omitted when no final answer was produced. Redaction or truncation is reported by redacted and output_complete, never by presenting altered text as complete. Also omitted from receipt_only finish replies; output_complete still describes the captured answer."
     },
     "output_complete": {
       "type": "boolean",

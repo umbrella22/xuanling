@@ -1,0 +1,7 @@
+2026-11-24 02:29–02:33 +08:00
+Official macOS arm64 CLI release receipt, package SHA-512 checked against the manifest.
+agy --version: 1.5.15, exit 0.
+agy --help: exit 0.
+Independent profile headless attempt, local-only sandbox: first attempt exited 1 during localhost lookup. Second attempt exceeded 20 s before a tool call.
+Antigravity Desktop installed on this host: 2.34.0.
+Signed-in MCP journey: not_run.
