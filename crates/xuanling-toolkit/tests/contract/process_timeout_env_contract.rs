@@ -1,7 +1,9 @@
 //! 0.12.0: `process_run` server-side timeout and the `env_seed` option.
 
+#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use xuanling_toolkit::process::{EnvSeed, ProcessRunRequest, ProcessStreamMode, process_run};

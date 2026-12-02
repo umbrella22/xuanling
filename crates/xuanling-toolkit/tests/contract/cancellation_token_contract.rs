@@ -4,10 +4,10 @@
 #![cfg(feature = "tokio-util")]
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
-use xuanling_toolkit::{InvocationContext, PathContext, ToolErrorCode};
+use xuanling_toolkit::{InvocationContext, PathContext};
 
 fn ctx(token: CancellationToken) -> InvocationContext {
     InvocationContext::new(
@@ -46,6 +46,8 @@ async fn a_child_token_cancelled_through_its_parent_is_observed() {
 #[tokio::test]
 async fn token_cancellation_stops_a_running_process() {
     use std::collections::BTreeMap;
+    use std::time::Instant;
+    use xuanling_toolkit::ToolErrorCode;
     use xuanling_toolkit::process::{ProcessRunRequest, ProcessStreamMode, process_run};
 
     let token = CancellationToken::new();

@@ -85,8 +85,8 @@ pub(crate) fn map_io_error(e: &std::io::Error, operation: &str, path: &Path) -> 
         ErrorKind::NotFound => ToolErrorCode::NotFound,
         ErrorKind::PermissionDenied => ToolErrorCode::PermissionDenied,
         ErrorKind::AlreadyExists => ToolErrorCode::AlreadyExists,
-        _ if e.raw_os_error() == Some(21) => ToolErrorCode::IsDirectory, // EISDIR
-        _ if e.raw_os_error() == Some(20) => ToolErrorCode::NotDirectory, // ENOTDIR
+        ErrorKind::IsADirectory => ToolErrorCode::IsDirectory,
+        ErrorKind::NotADirectory => ToolErrorCode::NotDirectory,
         _ => ToolErrorCode::IoError,
     };
     ToolError::new(code, operation, e.to_string())

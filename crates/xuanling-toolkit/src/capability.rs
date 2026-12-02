@@ -816,6 +816,7 @@ fn entry_suffix_free(candidate: &Path) -> Option<PathBuf> {
 fn scope_io_error(error: std::io::Error, operation: &str, path: &Path, reason: &str) -> ToolError {
     let code = match error.kind() {
         std::io::ErrorKind::NotFound => ToolErrorCode::NotFound,
+        std::io::ErrorKind::NotADirectory => ToolErrorCode::NotDirectory,
         std::io::ErrorKind::PermissionDenied => ToolErrorCode::PermissionDenied,
         _ => ToolErrorCode::IoError,
     };
