@@ -47,7 +47,7 @@ cards and observation rules keep working.
 
 ## Install
 
-These examples use the source release target `0.12.0`. Use the pins below after that release is published; for a registry installation of `0.11.2`, pin all XuanLing packages to `0.11.2` together.
+Pin all XuanLing packages in a profile to the same release. The examples below use `0.12.0`.
 
 ```sh
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project

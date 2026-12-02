@@ -9,20 +9,21 @@ Linux x64 (glibc 2.35+) and Windows x64. The launcher installs the matching
 platform package automatically. The bridge remains experimental; publishing
 these packages does not imply acceptance of every worker or controller host.
 
-This source release target is **0.12.0** (contract v2, six tools). The
-published 0.11.2 artifact is contract v1 (four tools). On a running server,
+**0.12.0** implements contract v2 (six tools). The 0.11.2 binary
+implements contract v1 (four tools). On a running server,
 read `harness_health.bridge_version`, `contract_version` and the capability
 flags rather than inferring behavior from the launcher.
 
 ## Usage
 
-To run the historical v1 artifact:
+Run the v2 server from npm, or inspect the one-shot CLI:
 
 ```sh
-npx @xuanling-rs/harness-bridge@0.11.2 --config /absolute/path/to/bridge-config.json
+npx @xuanling-rs/harness-bridge@0.12.0 --config /absolute/path/to/bridge-config.json
+npx @xuanling-rs/harness-bridge@0.12.0 run --help
 ```
 
-For v2 before publication, run the exact binary built from this checkout:
+To run a local source build:
 
 ```sh
 cargo build -p xuanling-harness-bridge

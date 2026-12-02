@@ -46,7 +46,7 @@ observation、图片与 diff 行为。** Package：
 
 ## 安装
 
-以下示例使用源码的待发布版本 `0.12.0`，发布后再用这些版本号安装。若安装已发布的 `0.11.2`，请将所有 XuanLing 包统一固定为 `0.11.2`。
+同一 profile 内的 XuanLing 包应固定为同一发行版本。以下示例使用 `0.12.0`。
 
 ```sh
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project

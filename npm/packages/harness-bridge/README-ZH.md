@@ -7,19 +7,19 @@ npm 发行版包含 macOS Apple Silicon、Linux x64（glibc 2.35+）和 Windows 
 平台包，启动器自动安装匹配的二进制。Bridge 仍处于实验阶段；包已发布不等于所有
 worker、控制端和真实依赖场景均已通过验收。
 
-本 checkout 的待发布版本是 **0.12.0**（合同 v2，六个工具）；已发布的
-0.11.2 产物是合同 v1（四个工具）。连接后读取 `harness_health` 的
+**0.12.0** 实现合同 v2（六个工具）；0.11.2 的二进制实现合同 v1（四个工具）。连接后读取 `harness_health` 的
 `bridge_version`、`contract_version` 和能力标志，不要仅凭启动包判断。
 
 ## 使用
 
-如需运行历史 v1 产物：
+通过 npm 启动 v2 服务，或查看单轮 CLI 的用法：
 
 ```sh
-npx @xuanling-rs/harness-bridge@0.11.2 --config /absolute/path/to/bridge-config.json
+npx @xuanling-rs/harness-bridge@0.12.0 --config /absolute/path/to/bridge-config.json
+npx @xuanling-rs/harness-bridge@0.12.0 run --help
 ```
 
-v2 发布前，从本 checkout 构建并运行确切的二进制：
+也可以从源码构建并运行：
 
 ```sh
 cargo build -p xuanling-harness-bridge

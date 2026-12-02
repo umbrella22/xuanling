@@ -3,8 +3,8 @@
 This document describes the security behavior implemented by
 `xuanling-harness-bridge` (package `xuanling-harness-bridge`, binary
 `harness-bridge`). It is a description of the current code, not a claim that the
-bridge is a sandbox or a complete security product. The contract source is
-`docs/plans/harness-bridge-development-plan.md` (C-01/C-03/C-10/C-18/C-20).
+bridge is a sandbox or a complete security product. The [tool contract](contracts/tools.json) defines the public interface; the
+[release boundary](RELEASE-BOUNDARY.md) records its guarantees and exclusions.
 
 ## Trust boundary
 

@@ -4,7 +4,7 @@ All notable release changes are recorded here. XuanLing uses immutable release
 tags and publishes the launcher, native packages, DeepSeek Harness bundles, and
 ZCode projection from the same source commit.
 
-## Unreleased (targeting 0.12.0)
+## 0.12.0 - 2026-12-02
 
 ### Breaking changes
 
@@ -50,7 +50,7 @@ ZCode projection from the same source commit.
 
 ### Added
 
-- Harness Bridge contract v2 distinguishes this 0.12.0 source build from
+- Harness Bridge contract v2 distinguishes 0.12.0 from
   the 0.11.2 four-tool npm binary. After reading a suspended turn, a controller
   can settle with `harness_finish({job_id, receipt_only: true})` without
   receiving the answer again. Full replies and saved Markdown remain unchanged.
@@ -64,7 +64,8 @@ ZCode projection from the same source commit.
   `api_key_env` and `model_catalog_json` configuration on `CodexConfig` for
   isolated single-turn and multi-turn custom-provider Codex workers, and qualified
   isolated Codex `0.173.0` on macOS arm64.
-
+- Added the source-only `xuanling-peer` loopback mailbox for attended agents.
+  It is not part of the Bridge or MCP npm packages.
 - `ToolkitConfig::process_cleanup_timeout`, `ToolkitConfig::validate`,
   `ToolkitState::try_new` and `ToolkitState::process_cleanup_timeout`. The
   `xuanling-mcp` binary maps `XUANLING_PROCESS_CLEANUP_TIMEOUT_MS` onto it and
@@ -87,6 +88,11 @@ ZCode projection from the same source commit.
 
 ### Fixed
 
+- The one-shot Bridge CLI returns structured argument errors, handles broken
+  stdout and interrupts in preflight without leaving probe processes behind.
+  Codex custom-provider keys must be explicitly allowed; the qualification
+  checks the provider actually used for both the initial and resumed turns.
+  The native release runners exercise the applicable one-shot CLI contracts.
 - File tools reject FIFOs, devices and other non-regular files before opening
   them (`unsupported`, `details.reason = "not_regular_file"`). Previously a
   FIFO target blocked forever and `/dev/zero` never reached EOF.
@@ -120,7 +126,6 @@ ZCode projection from the same source commit.
   the `tools/list` snapshot are unchanged.
 - MCP users who relied on implicit full filesystem access must pass
   `--unrestricted` or configure explicit roots.
-- The workspace version is not bumped here; it changes in the release commit.
 - A Memory Assist binding that still uses the old field names is rejected as
   a whole: the binding and the taxonomy reject unknown fields, and there is no
   alias.

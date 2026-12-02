@@ -12,8 +12,7 @@ in-memory job table, request deduplication and active-job limit are scoped to on
 bridge process. The [tool contract](contracts/tools.json) defines the public
 inputs and results.
 
-> This checkout builds the experimental **0.12.0** release target (six tools,
-> contract v2). The npm **0.11.2** binary implements contract v1 (four tools).
+> The experimental **0.12.0** release implements contract v2 (six tools). The npm **0.11.2** binary implements contract v1 (four tools).
 > Check the running binary with `harness_health`; a source build is not a
 > publication. The [release boundary](RELEASE-BOUNDARY.md) and
 > [host evidence](contracts/host-capabilities.json) distinguish distribution,

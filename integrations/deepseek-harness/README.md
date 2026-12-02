@@ -63,7 +63,7 @@ not replay unknown effects; optional TeamStage runs one Agent task as a native D
 
 ## Install
 
-These examples use the source release target `0.12.0`. Use the pins below after that release is published; for a registry installation of `0.11.2`, pin all XuanLing packages to `0.11.2` together.
+Pin all XuanLing packages in a profile to the same release. The examples below use `0.12.0`.
 
 `dsh plugin` forwards to pnpm in the selected profile and installs from the public npm registry.
 Replace `web` with the profile you use.
@@ -181,7 +181,7 @@ replacement facade are described in the [bundle READMEs](#links).
 - The bundles are developed and tested against DSH `0.2.1-rc.2` from the `next` channel.
 - The public runtime peer floor is `@deepseek-ai/dsh-* >=0.2.1-alpha.5`, with prereleases included in
   range checks.
-- Release `0.11.2` targets this capability channel. The earlier `0.6.1` packages declare an older DSH
+- Release `0.12.0` targets this capability channel. The earlier `0.6.1` packages declare an older DSH
   range. Install a version whose declared range matches your profile, and keep every
   `@deepseek-ai/dsh-*` package in one profile on the same channel. DSH can disable an incompatible
   plugin instead of starting it.
