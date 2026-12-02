@@ -1928,6 +1928,17 @@ fn workspace_scope_keeps_trailing_separator_directory_assertion() {
                 "{locator}: {error:?}"
             );
         }
+        // An actual missing operand must remain distinct from an existing file.
+        let missing = fs_stat(
+            &ctx,
+            &FsStatRequest {
+                path: "missing/".into(),
+                base_dir: None,
+                follow_symlinks: true,
+            },
+        )
+        .expect_err("missing directory");
+        assert_eq!(missing.code, ToolErrorCode::NotFound, "{missing:?}");
         for locator in ["dir/", "dir//", "dir/."] {
             let stat = fs_stat(
                 &ctx,

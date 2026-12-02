@@ -141,17 +141,49 @@ impl FilesystemScope {
         access: PathAccess,
         operation: &str,
     ) -> Result<PathBuf, ToolError> {
-        match self {
+        let validated = match self {
             Self::Unrestricted => {
-                let candidate = if access.operates_on_entry() {
+                if access.operates_on_entry() {
                     normalize_entry_symlink_locator(candidate)
                 } else {
                     candidate.to_path_buf()
-                };
-                Ok(candidate)
+                }
             }
-            Self::Workspace(scope) => scope.validate(candidate, access, operation),
+            Self::Workspace(scope) => scope.validate(candidate, access, operation)?,
+        };
+        // Win32 can discard a suffix or report PATH_NOT_FOUND for file\..
+        // even though the operand exists. Do not reinterpret all NotFound errors.
+        #[cfg(windows)]
+        {
+            let mut parts = validated.components();
+            let operand = match parts.next_back() {
+                Some(Component::ParentDir) => Some(parts.as_path().to_path_buf()),
+                Some(Component::CurDir) if matches!(self, Self::Unrestricted) => {
+                    Some(parts.as_path().to_path_buf())
+                }
+                Some(Component::Normal(name))
+                    if matches!(self, Self::Unrestricted) && asserts_directory(&validated) =>
+                {
+                    Some(crate::path::join_relative_preserving_os_semantics(
+                        parts.as_path(),
+                        Path::new(name),
+                    ))
+                }
+                _ => None,
+            };
+            if let Some(operand) = operand {
+                // The final parent and its operand need not be in the same
+                // capability root. Admit the metadata read before inspecting it.
+                let operand = match self {
+                    Self::Unrestricted => operand,
+                    Self::Workspace(scope) => {
+                        scope.validate(&operand, PathAccess::Read, operation)?
+                    }
+                };
+                reject_non_directory_operand(&operand, candidate, operation)?;
+            }
         }
+        Ok(validated)
     }
 
     /// Resolve a `base_dir` locator for a subsequent relative path.
@@ -358,16 +390,8 @@ impl WorkspaceScope {
         // directory"; erasing it would let `file/` open the regular file in
         // workspace mode while the OS (and unrestricted mode) report ENOTDIR.
         // macOS `canonicalize` also accepts `file/`, so check explicitly.
-        if asserts_directory(candidate)
-            && std::fs::metadata(&containment_path).is_ok_and(|metadata| !metadata.is_dir())
-        {
-            return Err(ToolError::new(
-                ToolErrorCode::NotDirectory,
-                operation,
-                "a trailing separator requires a directory",
-            )
-            .with_path(candidate.to_string_lossy())
-            .with_details(json!({ "reason": "trailing_separator_not_directory" })));
+        if asserts_directory(candidate) {
+            reject_non_directory_operand(&containment_path, candidate, operation)?;
         }
         if access.requires_mutation_check() {
             self.reject_symlink_components(&absolute, candidate, access, operation, false)?;
@@ -799,6 +823,23 @@ fn asserts_directory(candidate: &Path) -> bool {
         .strip_suffix('.')
         .filter(|rest| rest.ends_with(is_separator));
     spelled.ends_with(is_separator) || trimmed.is_some()
+}
+
+fn reject_non_directory_operand(
+    operand: &Path,
+    requested: &Path,
+    operation: &str,
+) -> Result<(), ToolError> {
+    if std::fs::metadata(operand).is_ok_and(|m| !m.is_dir()) {
+        return Err(ToolError::new(
+            ToolErrorCode::NotDirectory,
+            operation,
+            "the path suffix requires a directory",
+        )
+        .with_path(requested.to_string_lossy())
+        .with_details(json!({ "reason": "trailing_separator_not_directory" })));
+    }
+    Ok(())
 }
 
 fn entry_suffix_free(candidate: &Path) -> Option<PathBuf> {
