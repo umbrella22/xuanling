@@ -247,6 +247,12 @@ pub struct CodexConfig {
     /// Optional trusted OpenAI-compatible Responses endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_base_url: Option<String>,
+    /// Optional environment variable name supplying the bearer key for a custom provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    /// Optional absolute path to a Codex model catalog JSON file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_catalog_json: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<CodexReasoningEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -179,10 +179,14 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        model = body.get("model", "fixture")
+        if model == "fixture-custom-model":
+            assert (
+                self.headers.get("authorization") == "Bearer fixture-custom-key"
+            ), f"missing custom auth header: {self.headers.get('authorization')!r}"
         Provider.serial += 1
         serial = Provider.serial
         text = self.reply_text(body)
-        model = body.get("model", "fixture")
         if self.path.endswith("/responses"):
             events = responses(text, serial)
         elif self.path.endswith("/messages"):
@@ -330,8 +334,40 @@ def check_native(root, url, args):
     (work / ".codex").mkdir()
     (work / ".codex" / "config.toml").write_text(mcp)
     cfg = root / "bridge.json"
+    catalog = root / "custom-catalog.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "slug": "fixture-custom-model",
+                        "display_name": "Fixture Custom",
+                        "description": "Fixture",
+                        "shell_type": "shell_command",
+                        "visibility": "list",
+                        "supported_in_api": True,
+                        "priority": 1,
+                        "base_instructions": "You are a test model.",
+                        "default_reasoning_level": "medium",
+                        "supported_reasoning_levels": [
+                            {"effort": "medium", "description": "m"}
+                        ],
+                        "support_verbosity": False,
+                        "supports_reasoning_summaries": False,
+                        "truncation_policy": {"mode": "tokens", "limit": 10000},
+                        "effective_context_window_percent": 95,
+                        "input_modalities": ["text"],
+                        "supports_parallel_tool_calls": False,
+                        "experimental_supported_tools": [],
+                        "prefer_websockets": False,
+                    }
+                ]
+            }
+        )
+    )
     extra = {
         "OPENAI_API_KEY": "fixture-key",
+        "BRIDGE_CUSTOM_CODEX_KEY": "fixture-custom-key",
         "DEEPSEEK_API_KEY": "fixture-key",
         "DEEPSEEK_BASE_URL": url,
         "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE": str(args.zcode_builtin.resolve()),
@@ -352,6 +388,16 @@ def check_native(root, url, args):
         "model": "gpt-5.4",
         "api_base_url": url + "/v1",
     }
+    codex_custom = {
+        "kind": "codex",
+        "program": args.codex,
+        "sandbox": "read-only",
+        "ignore_user_config": True,
+        "model": "fixture-custom-model",
+        "api_base_url": url + "/v1",
+        "api_key_env": "BRIDGE_CUSTOM_CODEX_KEY",
+        "model_catalog_json": str(catalog.resolve()),
+    }
     cfg.write_text(
         json.dumps(
             {
@@ -359,9 +405,14 @@ def check_native(root, url, args):
                 "results_dir": str(results),
                 "max_active_jobs": 1,
                 "env_allowlist": list(extra) + ["CODEX_HOME"],
-                "secret_env": ["OPENAI_API_KEY", "DEEPSEEK_API_KEY"],
+                "secret_env": [
+                    "OPENAI_API_KEY",
+                    "BRIDGE_CUSTOM_CODEX_KEY",
+                    "DEEPSEEK_API_KEY",
+                ],
                 "workers": {
                     "code": codex,
+                    "code-custom": codex_custom,
                     "seek": {"kind": "dsh", "program": str(args.dsh.resolve())},
                     "z": {
                         "kind": "zcode",
@@ -414,6 +465,7 @@ def check_native(root, url, args):
         print("bridge version", health["bridge_version"], flush=True)
         assert {w["id"] for w in health["workers"]} == {
             "code",
+            "code-custom",
             "seek",
             "z",
         }
@@ -467,7 +519,12 @@ def check_native(root, url, args):
                 single["result"].get("usage", None),
                 flush=True,
             )
-        for worker, reviewer in [("code", "seek"), ("seek", "z"), ("z", "code")]:
+        for worker, reviewer in [
+            ("code", "seek"),
+            ("code-custom", "seek"),
+            ("seek", "z"),
+            ("z", "code"),
+        ]:
             nonce = uuid.uuid4().hex
             expected_first, expected_second = f"FIRST_{nonce}", f"SECOND_{nonce}"
             job = submit(worker, worker + "-multi", True, True, f"TASK_{nonce}")
@@ -479,7 +536,7 @@ def check_native(root, url, args):
             (scratch,) = tmp.glob("harness-bridge-job-*")
             assert scratch.stat().st_mode & 0o777 == 0o700
             in_job = [p for p in scratch.rglob("*") if p.is_file()]
-            if worker == "code":
+            if worker in ("code", "code-custom"):
                 assert (scratch / "codex" / "logs_2.sqlite").exists()
                 assert list((scratch / "codex" / "sessions").rglob("*.jsonl"))
             elif worker == "seek":
@@ -543,7 +600,38 @@ def check_native(root, url, args):
                 done.get("usage"),
                 flush=True,
             )
-        assert len(list(results.glob("*.md"))) == 3
+        assert len(list(results.glob("*.md"))) == 4
+        cli_nonce = uuid.uuid4().hex
+        cli_run = subprocess.run(
+            [
+                *sandbox(root),
+                str(args.bridge.resolve()),
+                "run",
+                "--config",
+                str(cfg),
+                "--worker",
+                "code",
+                "--workspace",
+                "local",
+                "--prompt-stdin",
+            ],
+            input=f"TASK_{cli_nonce}",
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert cli_run.returncode == 0, (cli_run.returncode, cli_run.stderr)
+        cli_result = json.loads(cli_run.stdout)
+        assert (
+            cli_result["status"] == "completed"
+            and cli_result["worker_final_output"] == f"FIRST_{cli_nonce}"
+            and cli_result["cleanup"]["confirmed"]
+        ), cli_result
+        assert not list(tmp.glob("harness-bridge-job-*")), "cli run leaked scratch"
+        assert not canary.exists(), "cli run started recursive MCP canary"
+        print("harness-bridge run one-shot loopback passed", flush=True)
         q = submit("seek", "explicit-question", True, prompt="FIXTURE_QUESTION_REQUEST")
         question = wait(q)
         assert (

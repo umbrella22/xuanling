@@ -78,6 +78,57 @@ with `{"job_id":"<original_job_id>","receipt_only":true}` if health advertises
 `finish_receipt_only`. The default finish still returns the full answer.
 See the [multi-turn workflow](../README.md#multi-turn-workflow).
 
+## One-shot async dispatch (all harnesses)
+
+When you only need a single long-thinking turn and want to avoid foreground MCP
+`wait_ms` polling, launch `harness-bridge run` as a background shell task and
+let your host wake the conversation when the process exits:
+
+```sh
+harness-bridge run \
+  --config /absolute/path/to/bridge-config.json \
+  --worker code-review \
+  --workspace review \
+  --prompt-stdin <<'EOF'
+Review the sample function in example.txt and return your findings.
+EOF
+```
+
+`harness-bridge run` has no default task deadline, enforces the same fixed-argv,
+containment and redaction rules as MCP mode, cancels the worker cleanly on
+`SIGINT`/`SIGTERM`, and prints the `FinalResult` JSON on exit (`0` completed,
+`1` worker failure/cancel, `2` preflight config/input error). For multi-turn
+conversations that also avoid foreground polling, keep one liaison subagent
+attached to a single `harness-bridge` MCP connection and omit `wait_ms` on
+`harness_wait`.
+
+## Isolated custom-provider Codex multi-turn
+
+If your Codex worker uses an OpenAI-compatible custom endpoint and catalog in
+isolated mode (`ignore_user_config: true`, `continuable: true`), supply the
+endpoint, key env-var name and catalog path explicitly instead of relying on
+host `~/.codex` files:
+
+```json
+{
+  "env_allowlist": ["MY_CUSTOM_CODEX_KEY"],
+  "secret_env": ["MY_CUSTOM_CODEX_KEY"],
+  "workers": {
+    "astra-multi": {
+      "kind": "codex",
+      "program": "/absolute/path/to/codex",
+      "sandbox": "read-only",
+      "model": "gpt-6.2-astra",
+      "reasoning_effort": "max",
+      "ignore_user_config": true,
+      "api_base_url": "https://example.invalid/v1",
+      "api_key_env": "MY_CUSTOM_CODEX_KEY",
+      "model_catalog_json": "/absolute/path/to/model-catalog.json"
+    }
+  }
+}
+```
+
 ## Measure host context
 
 1. Use an independent, authorized, signed-in test profile. Record the host

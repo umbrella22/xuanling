@@ -59,6 +59,11 @@ ZCode projection from the same source commit.
   isolated Codex 0.172.0 and ZCode 0.18.3 alongside the earlier verified
   versions; this does not admit intermediate versions or qualify other targets.
   A stale CLI pin cannot enable private Job storage at server startup.
+- Added `harness-bridge run` for synchronous, timeout-free single-turn CLI
+  execution (compatible with host background-task wakeups), plus optional
+  `api_key_env` and `model_catalog_json` configuration on `CodexConfig` for
+  isolated single-turn and multi-turn custom-provider Codex workers, and qualified
+  isolated Codex `0.173.0` on macOS arm64.
 
 - `ToolkitConfig::process_cleanup_timeout`, `ToolkitConfig::validate`,
   `ToolkitState::try_new` and `ToolkitState::process_cleanup_timeout`. The

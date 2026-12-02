@@ -5,8 +5,8 @@ finish answer bytes (structured/text): full=16384/16384, receipt=0/0; JSON-RPC f
 The captured response frames exclude the newline. IDs, timestamps and paths can affect frame size.
 Cleanup confirmed; full replay and Markdown still contained the 16 KiB answer. No host model was run.
 
-Deterministic suites on the same build (87 passed, 0 failed, 0 ignored):
-cargo test --locked -p xuanling-harness-bridge --lib --test contract --test native_sessions --test protocol --test lifecycle --test report --test host_protocol -- --nocapture
-The lifecycle and protocol suites separately passed three consecutive times.
+Deterministic suites on the same build (95 passed, 0 failed, 0 ignored):
+cargo test --locked -p xuanling-harness-bridge --lib --test contract --test native_sessions --test protocol --test lifecycle --test report --test host_protocol --test cli_run -- --nocapture
+The cli_run, lifecycle and protocol suites separately passed three consecutive times.
 An invalid or stale declared CLI pin was rejected before private storage could be selected, while normalized version pins matched identically in doctor and health.
 Seven opt-in real-provider tests were not run and are not included in these counts.

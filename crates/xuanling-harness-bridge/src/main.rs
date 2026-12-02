@@ -33,6 +33,8 @@ enum CliCommand {
         #[arg(long, value_name = "PATH")]
         config: PathBuf,
     },
+    /// Run one single-turn task synchronously without a default timeout.
+    Run(xuanling_harness_bridge::run::RunArgs),
 }
 
 fn main() -> ExitCode {
@@ -55,16 +57,23 @@ fn main() -> ExitCode {
     };
 
     let code = runtime.block_on(async move {
-        if let Some(CliCommand::Doctor { config }) = cli.command {
-            let report = xuanling_harness_bridge::doctor::inspect(&config).await;
-            match serde_json::to_string_pretty(&report) {
-                Ok(json) => println!("{json}"),
-                Err(error) => {
-                    eprintln!("harness-bridge doctor: {error}");
-                    return 2;
+        if let Some(command) = cli.command {
+            match command {
+                CliCommand::Doctor { config } => {
+                    let report = xuanling_harness_bridge::doctor::inspect(&config).await;
+                    match serde_json::to_string_pretty(&report) {
+                        Ok(json) => println!("{json}"),
+                        Err(error) => {
+                            eprintln!("harness-bridge doctor: {error}");
+                            return 2;
+                        }
+                    }
+                    return u8::from(!report.ok);
+                }
+                CliCommand::Run(args) => {
+                    return xuanling_harness_bridge::run::execute(args, shutdown_signal()).await;
                 }
             }
-            return u8::from(!report.ok);
         }
         let config = match RuntimeConfig::load(cli.config.as_deref()).await {
             Ok(config) => config,

@@ -20,9 +20,14 @@ bridge is a sandbox or a complete security product. The contract source is
   CLI-native options (Codex `-s`, Claude permission modes, DSH `headless`
   profile, ZCode `--mode`) are configuration choices, not a bridge-enforced
   sandbox. The bridge does not proxy approvals.
-- The bridge is a local stdio MCP server. It opens no TCP listener, provides no
-  remote authentication layer and exposes exactly six tools. The controller
-  host is responsible for deciding who may launch and talk to the bridge.
+- The bridge is a local stdio MCP server and single-turn CLI runner (`run`).
+  It opens no TCP listener, provides no remote authentication layer and exposes
+  exactly six MCP tools. The controller host is responsible for deciding who may
+  launch and talk to the bridge.
+- `harness-bridge run` reuses the same startup validation, fixed-argv planning,
+  environment allowlist, redactor, process-tree containment, `task_file`
+  containment, optional `results_dir` report publication and no-default-deadline
+  rules as MCP mode, terminating the worker cleanly on `SIGINT`/`SIGTERM`.
 
 ## Fixed argv, no PATH guessing
 
@@ -81,7 +86,9 @@ presence flags. The probe returns the parsed version and discards stderr.
 ## No credential-file access
 
 - The bridge opens: its explicit `--config` file, the selected `task_file`, and
-  (for `save_result`) files it creates in `results_dir`. It does not open harness
+  (for `save_result`) files it creates in `results_dir`. It checks
+  `model_catalog_json` metadata as an existing regular file without reading its
+  contents. It does not open harness
   profiles, `~/.codex`, `~/.claude`, keychains, credential stores or provider
   configuration.
 - Provider credentials and worker account state belong to the worker CLI. A

@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod mcp;
 pub mod redact;
 pub mod report;
+pub mod run;
 pub mod session;
 pub mod supervisor;
 pub mod task;

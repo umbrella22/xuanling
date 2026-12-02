@@ -147,12 +147,12 @@
       "status": "passed",
       "receipt": {
         "file": "../evidence/2026-12-02-stdio-finish.txt",
-        "sha256": "bf04bda103ec294c574178c8da97f31154ba3e1ecec48729e70bd2cdd1ad3b26",
+        "sha256": "2ef75bf9bf44c7ff5213538107fc891facffdc32f8b3adc6af02e26e4d9b298c",
         "date": "2026-12-02",
         "platform": "macos-aarch64",
-        "base_revision": "3964d1aab82a093fe45b561f177b45ad233607d9",
+        "base_revision": "60fa4149a0e8e82f9124543222b5bcd24079d9bc",
         "bridge_version": "0.12.0",
-        "binary_sha256": "6d96d25cc610c16eecc467383aa8d816df99f5e22e1e3c522d209a6703e2eae6"
+        "binary_sha256": "a3a4ded1c6af501e505f4acd092b078fc1c8a59d6e2bbcc064caf55e823c5040"
       }
     },
     "native_loopback": "Per-host controller CLI against local model fixtures. A worker-only run is not a controller journey.",
@@ -192,6 +192,24 @@
           "bridge_version": "0.12.0",
           "binary_sha256": "6d96d25cc610c16eecc467383aa8d816df99f5e22e1e3c522d209a6703e2eae6",
           "probe_sha256": "73e04543c6732161a8d16838fcb4e59ee10df4da7f2f1fb454ec4e1a80af32c2"
+        }
+      },
+      {
+        "status": "passed",
+        "workers": {
+          "codex": "0.173.0",
+          "dsh": "0.2.2-rc.5",
+          "zcode": "0.18.3"
+        },
+        "receipt": {
+          "file": "../evidence/2026-12-02-codex-0.173.0-native-workers.txt",
+          "sha256": "5991198ef3810b6ebbcade44cdabd7a2abf483d9d12023d848a5795322e40c51",
+          "date": "2026-12-02",
+          "platform": "macos-aarch64",
+          "base_revision": "60fa4149a0e8e82f9124543222b5bcd24079d9bc",
+          "bridge_version": "0.12.0",
+          "binary_sha256": "a3a4ded1c6af501e505f4acd092b078fc1c8a59d6e2bbcc064caf55e823c5040",
+          "probe_sha256": "80cbe6f7fbddc929e00b9d96f828820638f25e836660c37123ba769bdbf5aedf"
         }
       }
     ]

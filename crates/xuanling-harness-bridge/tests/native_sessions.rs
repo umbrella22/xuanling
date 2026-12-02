@@ -152,7 +152,8 @@ fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
         "workers": {
             "isolated-codex": {"kind":"codex", "program":program, "version":"0.171.0", "ignore_user_config":true},
             "new-codex": {"kind":"codex", "program":program, "version":"codex-cli 0.172.0", "ignore_user_config":true},
-            "unverified-codex": {"kind":"codex", "program":program, "version":"0.172.1", "ignore_user_config":true},
+            "latest-codex": {"kind":"codex", "program":program, "version":"codex-cli 0.173.0", "ignore_user_config":true},
+            "unverified-codex": {"kind":"codex", "program":program, "version":"0.173.1", "ignore_user_config":true},
             "ambient-codex": {"kind":"codex", "program":program, "version":"0.171.0"},
             "old-codex": {"kind":"codex", "program":program, "version":"0.165.0", "ignore_user_config":true},
             "seek": {"kind":"dsh", "program":program, "version":"v0.2.2-rc.5"},
@@ -173,7 +174,8 @@ fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
     for (id, version, single, multi) in [
         ("isolated-codex", "0.171.0", Disabled, resume),
         ("new-codex", "0.172.0", Disabled, resume),
-        ("unverified-codex", "0.172.1", Disabled, Unsupported),
+        ("latest-codex", "0.173.0", Disabled, resume),
+        ("unverified-codex", "0.173.1", Disabled, Unsupported),
         ("ambient-codex", "0.171.0", Disabled, Unsupported),
         ("old-codex", "0.165.0", Disabled, Unsupported),
         (

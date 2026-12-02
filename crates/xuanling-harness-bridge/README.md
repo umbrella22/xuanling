@@ -30,7 +30,27 @@ On Windows the binary is `target/debug/harness-bridge.exe`. The binary speaks MC
 over stdio: stdout carries MCP framing only. Diagnostics go to stderr;
 `HARNESS_BRIDGE_LOG` sets the tracing filter (default `warn`).
 
-`--config` is optional. Without it the instance starts with no adapters and
+`harness-bridge run` executes one non-continuable turn synchronously with no
+default task deadline, confirms process-tree cleanup, and exits once settled:
+
+```sh
+./target/debug/harness-bridge run \
+  --config /absolute/path/to/bridge-config.json \
+  --worker codex-review \
+  --prompt-stdin
+```
+
+Use `--prompt`, `--task-file`, or `--prompt-stdin`. `--workspace` may be
+omitted when the configuration defines a single workspace. `--output json`
+(default) prints the `FinalResult` JSON to stdout on both completion (exit `0`)
+and terminal failure/cancellation (exit `1`); `--output text` prints only
+`worker_final_output` to stdout on success. Startup, input, or admission errors
+print a `BridgeError` JSON object to stderr and exit `2`. `SIGINT`/`SIGTERM`
+cancels the active worker and confirms cleanup before exiting `1`. Any harness
+that can launch a background shell task and wake the controller when it exits
+can run `harness-bridge run` without foreground `wait_ms` loops.
+
+`--config` is optional for MCP mode. Without it the instance starts with no adapters and
 still answers `harness_health`; every `harness_submit` then fails with
 `ADAPTER_UNAVAILABLE`.
 
@@ -159,7 +179,12 @@ Field notes:
   `~/.codex/auth.json` and `~/.codex/config.toml` are unavailable to either
   mode. For API-key authentication, supply `OPENAI_API_KEY` in the Bridge
   environment and list it in `env_allowlist`. Include it in `secret_env` for
-  redaction. Set the worker's `api_base_url` for a custom endpoint as needed.
+  redaction. Set `api_base_url` for a custom Responses endpoint, and optionally
+  set `api_key_env` (a valid ASCII env-var name; requires `api_base_url` and is
+  mutually exclusive with `profile`) plus an absolute `model_catalog_json` file
+  path when the custom provider needs explicit model metadata in isolated mode.
+  `api_key_env` must still be listed in `env_allowlist` and `secret_env`; the
+  bridge forwards the validated `model_catalog_json` path without reading it.
 - `version` accepts a bare token or a CLI banner such as `codex-cli 0.172.0`.
   A leading `v` is stripped and prerelease suffixes are preserved.
   Restart the Bridge after changing a worker executable. For ZCode, the version
@@ -357,7 +382,7 @@ single-turn modes.
 
 | Worker | Single turn | Continuation |
 | --- | --- | --- |
-| Codex `0.171.0`, `0.172.0` with `ignore_user_config: true` | `--ephemeral`, with private HOME and CODEX_HOME | Private HOME and CODEX_HOME, plugins disabled, exact `exec resume` UUID |
+| Codex `0.171.0`, `0.172.0`, `0.173.0` with `ignore_user_config: true` | `--ephemeral`, with private HOME and CODEX_HOME | Private HOME and CODEX_HOME, plugins disabled, exact `exec resume` UUID |
 | Claude Code | `--no-session-persistence` | Unsupported |
 | DSH `0.2.2-rc.5` headless | Private DSH home with transcript, query and projection plugins disabled | Private transcript root and exact `--session-id` |
 | ZCode `0.18.0`, `0.18.3` | Native session DB, storage and logs scoped to the Job | Same private storage with exact `--resume` |

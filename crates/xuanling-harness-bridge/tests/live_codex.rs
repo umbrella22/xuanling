@@ -27,6 +27,8 @@ fn codex_config(program: std::path::PathBuf, model: Option<String>) -> (AdapterC
             sandbox: "read-only".to_string(),
             skip_git_repo_check: true,
             api_base_url: None,
+            api_key_env: None,
+            model_catalog_json: None,
             model,
             reasoning_effort: None,
             profile: None,

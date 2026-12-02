@@ -14,7 +14,7 @@ returned by the fixture provider is synthetic; it is not a cost measurement.
 | Surface | Recorded result | What remains unverified |
 | --- | --- | --- |
 | Shared stdio protocol | [Receipt-only settlement and deterministic suites](2026-12-02-stdio-finish.txt) | How a host projects the two MCP representations into model context |
-| macOS arm64 native workers | [Codex 0.172.0, DSH 0.2.2-rc.5, ZCode 0.18.3](2026-12-02-native-workers.txt) | Real-provider behavior and other versions/targets |
+| macOS arm64 native workers | [Codex 0.172.0, DSH 0.2.2-rc.5, ZCode 0.18.3](2026-12-02-native-workers.txt); [Codex 0.173.0 + custom provider + `run`](2026-12-02-codex-0.173.0-native-workers.txt) | Real-provider behavior and other versions/targets |
 | Native controllers | [Codex 0.171.0 loopback](2026-11-24-codex-controller.txt); [Antigravity attempt](2026-11-24-antigravity-attempt.txt) stopped before its first tool call | Independent signed-in Antigravity journey and controller usage |
 | Linux x64 GNU / Windows x64 MSVC | All-targets cross-check from macOS | Native worker isolation, continuation and cleanup on each OS |
 

@@ -36,6 +36,8 @@ pub struct CodexAdapter {
     skip_git_repo_check: bool,
     model: Option<String>,
     api_base_url: Option<String>,
+    api_key_env: Option<String>,
+    model_catalog_json: Option<String>,
     reasoning_effort: Option<CodexReasoningEffort>,
     profile: Option<String>,
     ignore_user_config: bool,
@@ -69,6 +71,35 @@ impl CodexAdapter {
                 "codex profile and ignore_user_config are mutually exclusive",
             ));
         }
+        if let Some(env_key) = &config.api_key_env {
+            let valid = !env_key.is_empty()
+                && env_key.bytes().enumerate().all(|(idx, ch)| {
+                    ch.is_ascii_alphabetic() || ch == b'_' || (idx > 0 && ch.is_ascii_digit())
+                });
+            if !valid {
+                return Err(BridgeError::config(
+                    "codex api_key_env must be a valid ASCII environment variable name",
+                ));
+            }
+            if config.api_base_url.is_none() {
+                return Err(BridgeError::config(
+                    "codex api_key_env requires api_base_url",
+                ));
+            }
+            if config.profile.is_some() {
+                return Err(BridgeError::config(
+                    "codex profile and api_key_env are mutually exclusive",
+                ));
+            }
+        }
+        let model_catalog_json = config
+            .model_catalog_json
+            .as_deref()
+            .map(|path| {
+                require_absolute_file(path, "codex model_catalog_json")?;
+                worker_path(path)
+            })
+            .transpose()?;
         Ok(Self {
             program: config.program.clone(),
             version: version.to_string(),
@@ -77,6 +108,8 @@ impl CodexAdapter {
             skip_git_repo_check: config.skip_git_repo_check,
             model: config.model.clone(),
             api_base_url: config.api_base_url.clone(),
+            api_key_env: config.api_key_env.clone(),
+            model_catalog_json,
             reasoning_effort: config.reasoning_effort,
             profile: config.profile.clone(),
             ignore_user_config: config.ignore_user_config,
@@ -132,10 +165,36 @@ impl Adapter for CodexAdapter {
             args.push("-m".to_string());
             args.push(model.clone());
         }
-        if let Some(endpoint) = &self.api_base_url {
-            let endpoint = serde_json::to_string(endpoint)
-                .map_err(|_| BridgeError::config("could not encode Codex API base URL"))?;
-            args.extend(["-c".to_owned(), format!("openai_base_url={endpoint}")]);
+        match (&self.api_base_url, &self.api_key_env) {
+            (Some(endpoint), Some(env_key)) => {
+                let endpoint = serde_json::to_string(endpoint)
+                    .map_err(|_| BridgeError::config("could not encode Codex API base URL"))?;
+                let env_key = serde_json::to_string(env_key)
+                    .map_err(|_| BridgeError::config("could not encode Codex api_key_env"))?;
+                args.extend([
+                    "-c".to_owned(),
+                    "model_provider=\"bridge_custom\"".to_owned(),
+                    "-c".to_owned(),
+                    "model_providers.bridge_custom.name=\"bridge_custom\"".to_owned(),
+                    "-c".to_owned(),
+                    format!("model_providers.bridge_custom.base_url={endpoint}"),
+                    "-c".to_owned(),
+                    "model_providers.bridge_custom.wire_api=\"responses\"".to_owned(),
+                    "-c".to_owned(),
+                    format!("model_providers.bridge_custom.env_key={env_key}"),
+                ]);
+            }
+            (Some(endpoint), None) => {
+                let endpoint = serde_json::to_string(endpoint)
+                    .map_err(|_| BridgeError::config("could not encode Codex API base URL"))?;
+                args.extend(["-c".to_owned(), format!("openai_base_url={endpoint}")]);
+            }
+            (None, _) => {}
+        }
+        if let Some(catalog) = &self.model_catalog_json {
+            let catalog = serde_json::to_string(catalog)
+                .map_err(|_| BridgeError::config("could not encode Codex model_catalog_json"))?;
+            args.extend(["-c".to_owned(), format!("model_catalog_json={catalog}")]);
         }
         if let Some(effort) = self.reasoning_effort {
             args.extend([
@@ -539,6 +598,8 @@ mod tests {
             sandbox: "unsafe".to_string(),
             skip_git_repo_check: true,
             api_base_url: None,
+            api_key_env: None,
+            model_catalog_json: None,
             model: None,
             reasoning_effort: None,
             profile: None,
@@ -546,5 +607,187 @@ mod tests {
         };
         let error = CodexAdapter::new(&config).expect_err("unknown sandbox must be rejected");
         assert_eq!(error.code, ErrorCode::ConfigInvalid);
+    }
+
+    fn base_codex_config(program: PathBuf) -> CodexConfig {
+        CodexConfig {
+            program,
+            version: Some("0.172.0".to_string()),
+            sandbox: "read-only".to_string(),
+            skip_git_repo_check: true,
+            api_base_url: None,
+            api_key_env: None,
+            model_catalog_json: None,
+            model: None,
+            reasoning_effort: None,
+            profile: None,
+            ignore_user_config: true,
+        }
+    }
+
+    fn sample_task(workspace: &std::path::Path) -> FrozenTask {
+        FrozenTask {
+            adapter: "codex".to_string(),
+            workspace_id: "test".to_string(),
+            workspace_root: workspace.to_path_buf(),
+            prompt: "hi".to_string(),
+            input_sha256: "00".to_string(),
+            task_file: None,
+            save_result: false,
+            deadline_at: None,
+            relative_timeout: None,
+            payload_fingerprint: "00".to_string(),
+        }
+    }
+
+    #[test]
+    fn api_key_env_and_model_catalog_emit_custom_provider_argv_across_turns() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let program = temp.path().join("codex");
+        let catalog = temp.path().join("catalog.json");
+        std::fs::write(&program, b"#!/bin/sh\n").expect("write program");
+        std::fs::write(&catalog, b"{\"models\":[]}").expect("write catalog");
+
+        let mut config = base_codex_config(program);
+        config.model = Some("gpt-6.2-astra".to_string());
+        config.api_base_url = Some("http://127.0.0.1:8080/v1".to_string());
+        config.api_key_env = Some("BRIDGE_CUSTOM_KEY".to_string());
+        config.model_catalog_json = Some(catalog.clone());
+
+        let adapter = CodexAdapter::new(&config).expect("valid custom provider config");
+        let task = sample_task(temp.path());
+        let scratch = temp.path().join("scratch");
+        std::fs::create_dir(&scratch).expect("scratch");
+        let turn1 = adapter
+            .plan_turn(
+                &task,
+                &TurnContext {
+                    continuable: true,
+                    resume_id: None,
+                    scratch_dir: Some(&scratch),
+                },
+            )
+            .expect("turn 1 plan");
+        assert!(
+            turn1
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", "model_provider=\"bridge_custom\""])
+        );
+        assert!(turn1.args.windows(2).any(|w| w
+            == [
+                "-c",
+                "model_providers.bridge_custom.base_url=\"http://127.0.0.1:8080/v1\""
+            ]));
+        assert!(turn1.args.windows(2).any(|w| w
+            == [
+                "-c",
+                "model_providers.bridge_custom.env_key=\"BRIDGE_CUSTOM_KEY\""
+            ]));
+        let catalog_arg = format!(
+            "model_catalog_json={}",
+            serde_json::to_string(catalog.to_str().unwrap()).unwrap()
+        );
+        assert!(
+            turn1
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", catalog_arg.as_str()])
+        );
+        assert!(!turn1.args.iter().any(|a| a.starts_with("openai_base_url=")));
+        assert!(!turn1.env.contains_key("BRIDGE_CUSTOM_KEY"));
+
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            let resume_id = NativeSessionId::parse("00000000-0000-4000-8000-000000000001").unwrap();
+            let turn2 = adapter
+                .plan_turn(
+                    &task,
+                    &TurnContext {
+                        continuable: true,
+                        resume_id: Some(&resume_id),
+                        scratch_dir: Some(&scratch),
+                    },
+                )
+                .expect("turn 2 plan");
+            assert!(
+                turn2
+                    .args
+                    .windows(2)
+                    .any(|w| w == ["-c", "model_provider=\"bridge_custom\""])
+            );
+            assert!(
+                turn2
+                    .args
+                    .windows(2)
+                    .any(|w| w == ["-c", catalog_arg.as_str()])
+            );
+            assert!(
+                turn2
+                    .args
+                    .windows(2)
+                    .any(|w| w == ["resume", "00000000-0000-4000-8000-000000000001"])
+            );
+        }
+
+        // Backward compatibility: api_base_url without api_key_env still uses openai_base_url.
+        let mut legacy = base_codex_config(temp.path().join("codex"));
+        legacy.api_base_url = Some("http://127.0.0.1:8080/v1".to_string());
+        let legacy_adapter = CodexAdapter::new(&legacy).expect("legacy api_base_url");
+        let legacy_plan = legacy_adapter.plan(&task).expect("legacy plan");
+        assert!(
+            legacy_plan
+                .args
+                .iter()
+                .any(|a| a == "openai_base_url=\"http://127.0.0.1:8080/v1\"")
+        );
+    }
+
+    #[test]
+    fn invalid_custom_provider_or_catalog_fields_are_rejected() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let program = temp.path().join("codex");
+        let catalog = temp.path().join("catalog.json");
+        std::fs::write(&program, b"#!/bin/sh\n").expect("write program");
+        std::fs::write(&catalog, b"{}").expect("write catalog");
+
+        let mut missing_base = base_codex_config(program.clone());
+        missing_base.api_key_env = Some("MY_KEY".to_string());
+        assert_eq!(
+            CodexAdapter::new(&missing_base).unwrap_err().code,
+            ErrorCode::ConfigInvalid
+        );
+
+        let mut with_profile = base_codex_config(program.clone());
+        with_profile.ignore_user_config = false;
+        with_profile.profile = Some("custom".to_string());
+        with_profile.api_base_url = Some("http://127.0.0.1:8080/v1".to_string());
+        with_profile.api_key_env = Some("MY_KEY".to_string());
+        assert_eq!(
+            CodexAdapter::new(&with_profile).unwrap_err().code,
+            ErrorCode::ConfigInvalid
+        );
+
+        for bad_env in ["", "1BAD", "BAD NAME"] {
+            let mut bad = base_codex_config(program.clone());
+            bad.api_base_url = Some("http://127.0.0.1:8080/v1".to_string());
+            bad.api_key_env = Some(bad_env.to_string());
+            assert_eq!(
+                CodexAdapter::new(&bad).unwrap_err().code,
+                ErrorCode::ConfigInvalid,
+                "accepted bad env name {bad_env:?}"
+            );
+        }
+
+        for bad_catalog in [
+            PathBuf::from("relative.json"),
+            temp.path().join("missing.json"),
+        ] {
+            let mut bad = base_codex_config(program.clone());
+            bad.model_catalog_json = Some(bad_catalog);
+            assert_eq!(
+                CodexAdapter::new(&bad).unwrap_err().code,
+                ErrorCode::ConfigInvalid
+            );
+        }
     }
 }
