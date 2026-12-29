@@ -1,25 +1,17 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { loadAll } from 'js-yaml'
 
-const quote = name => (name.startsWith('@') ? `'${name}'` : name)
-const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
+// pnpm 12 records the package manager and the workspace as separate YAML
+// documents. Select the actual project root, never a toolchain or transitive entry.
 export function readPnpmLock(packageRoot) {
-  return readFileSync(join(packageRoot, 'pnpm-lock.yaml'), 'utf8')
+  const documents = loadAll(readFileSync(join(packageRoot, 'pnpm-lock.yaml'), 'utf8'))
+  const projects = documents.map(doc => doc?.importers?.['.']).filter(root => root?.dependencies || root?.devDependencies)
+  if (projects.length !== 1) throw new Error('Expected one pnpm workspace root importer')
+  return projects[0]
 }
 
-/**
- * Read only the root importer contract we need in package tests. The lock is
- * intentionally treated as a lockfile, rather than parsed as an arbitrary
- * YAML document, so the tests do not add a runtime dependency just to inspect
- * pnpm's stable importer shape.
- */
-export function hasPnpmImporterDependency(lock, section, name, specifier) {
-  const pattern = new RegExp(`^      ${escapeRegExp(quote(name))}:\\n` + `        specifier: ${escapeRegExp(specifier)}\\n` + `        version:`, 'm')
-  const sectionStart = lock.indexOf(`    ${section}:\n`)
-  if (sectionStart < 0) return false
-  // The importer dependency entries are six-space-indented; package and
-  // snapshot sections use two-space keys, so the root section can safely run
-  // to EOF without matching a later package record.
-  return pattern.test(lock.slice(sectionStart))
+export function hasPnpmImporterDependency(root, section, name, specifier) {
+  const dependency = root[section]?.[name]
+  return dependency?.specifier === specifier && typeof dependency.version === 'string' && dependency.version.split('(')[0] === specifier
 }

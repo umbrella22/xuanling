@@ -6,6 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { isAbsolute, resolve } from 'node:path'
 import type { LibraryRef } from '../definition/library-ref.ts'
+import { workspaceEntries } from '../service/library-resolver.ts'
 
 export interface ResourceContext {
   /** Physical workspace root, only when it came from the Host. */
@@ -67,20 +68,7 @@ export function resourceContextFor(
 }
 
 function workspacePath(ctx: Context, workspaceId: string): string | null {
-  try {
-    const registry = (ctx as HostContext).get('workspaceRegistry') as { list?(): unknown } | undefined
-    const values = registry?.list?.()
-    if (!Array.isArray(values)) return null
-    for (const value of values) {
-      if (value === null || typeof value !== 'object') continue
-      const row = value as { id?: unknown; path?: unknown }
-      if (typeof row.id !== 'string' || row.id !== workspaceId) continue
-      if (typeof row.path === 'string' && isAbsolute(row.path)) return resolve(row.path)
-    }
-  } catch {
-    /* missing registry keeps the global layer */
-  }
-  return null
+  return workspaceEntries(ctx).find(row => row.id === workspaceId)?.path ?? null
 }
 
 /** Public DSH observation lease; this loads no Agent and dispatches no turn.

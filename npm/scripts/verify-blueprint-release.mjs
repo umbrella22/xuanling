@@ -37,6 +37,9 @@ try {
   assert.equal(packageJson.private, false);
   assert.equal(packageJson.license, "MIT");
   assert.equal(packageJson.xuanlingRelease?.sourceCommit, sourceCommit);
+  assert.equal(packageJson.engines?.dsh, "^0.4.0-rc.1");
+  assert.equal(packageJson.engines?.node, "^24.22.3 || >=26.13.1");
+  assert.equal(packageJson.packageManager, "pnpm@12.31.0");
   assert.equal(packageJson.publishConfig?.access, "public");
   assert.equal(packageJson.publishConfig?.provenance, true);
   assert.equal(packageJson.publishConfig?.registry, "https://registry.npmjs.org");
@@ -46,7 +49,7 @@ try {
     "format:check": "vp fmt src test vite.config.ts package.json '!src/host/dsh-structured-compat.ts' --check",
     typecheck: "tsc --noEmit -p tsconfig.json",
     lint: "vp lint",
-    test: "node scripts/check-test-prereqs.mjs && node --experimental-transform-types --import ./scripts/test-tsx-register.mjs --test --test-concurrency=1 \"test/**/*.test.mjs\"",
+    test: "node scripts/check-test-prereqs.mjs && node --import ./scripts/test-tsx-register.mjs --test --test-concurrency=1 \"test/**/*.test.mjs\"",
     verify: "node scripts/verify.mjs",
   });
   assert.equal(manifest.distribution, "GitHub Release asset and npm registry");

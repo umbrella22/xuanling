@@ -1,3 +1,4 @@
+import { fixtureTools, fixtureSession } from '../runtime-contracts/dsh-fixture.mjs'
 /** Source-only W2 failure/race regressions. No suite/report writes, provider, keys or profile. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -8,9 +9,8 @@ import { setImmediate as eventTurn } from 'node:timers/promises'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { createMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { BlueprintService } from '../../src/index.ts'
 import { BlueprintAgentExecutor, AGENT_CANCEL_QUIESCENCE_MS } from '../../src/host/agent-executor.ts'
 import { openBlueprintDomain, RunStore } from '../../src/persistence/index.ts'
@@ -52,12 +52,7 @@ function publicHost(onDispatch = call => call.finish(completed, 'COMPLETE_RESULT
     async create(options) {
       options.signal?.throwIfAborted()
       const id = SessionId(options.sessionId)
-      const session = Session.create(
-        id,
-        options.seed,
-        { version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(), isSeeded: false, ...options.meta },
-        options.inheritedEventCount
-      )
+      const session = await fixtureSession(ownerCtx, id, options.meta)
       const idle = deferred()
       const disposed = deferred()
       let running = false
@@ -157,7 +152,7 @@ async function fixture(t, host = publicHost()) {
       return 100
     }
   })
-  new ToolRuntime(ctx, { mode: 'native' })
+  fixtureTools(ctx)
   host.bindOwner(ctx)
   ctx.provide('agents', host.registry)
   let fiber = await ctx.plugin(BlueprintService)

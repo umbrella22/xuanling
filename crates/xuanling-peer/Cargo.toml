@@ -15,7 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 clap.workspace = true
-rmcp = { version = "3.9.0", features = ["server", "macros", "schemars", "transport-io"] }
+rmcp = { version = "3.17.1", features = ["server", "macros", "schemars", "transport-io"] }
 schemars = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }

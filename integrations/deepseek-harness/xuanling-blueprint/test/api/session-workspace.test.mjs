@@ -1,3 +1,4 @@
+import { fixtureWorkspaces } from '../runtime-contracts/dsh-fixture.mjs'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,12 +29,15 @@ test('conversation calls follow the caller Workspace; unattributed calls keep th
   const f = await fixture(t, { emptyConfig: true })
   const other = join(f.root, 'other')
   mkdirSync(other, { recursive: true })
-  f.ctx.provide('workspaceRegistry', {
-    list: () => [
-      { path: join(f.root, 'workspace'), sessionIds: ['default-session'] },
-      { path: other, sessionIds: ['feedback-session'] }
-    ]
-  })
+  f.ctx.provide(
+    'workspaceRegistry',
+    fixtureWorkspaces({
+      list: () => [
+        { path: join(f.root, 'workspace'), sessionIds: ['default-session'] },
+        { path: other, sessionIds: ['feedback-session'] }
+      ]
+    })
+  )
   const blueprint = f.ctx.blueprint
 
   const saved = await blueprint.withSessionWorkspace('feedback-session', () =>
@@ -60,12 +64,15 @@ test('conversation Run RPCs follow the caller Workspace; unscoped canvas RPCs ke
   const f = await fixture(t, { emptyConfig: true })
   const other = join(f.root, 'other')
   mkdirSync(join(other, '.xuanling'), { recursive: true })
-  f.ctx.provide('workspaceRegistry', {
-    list: () => [
-      { path: join(f.root, 'workspace'), sessionIds: [] },
-      { path: other, sessionIds: ['feedback-session'] }
-    ]
-  })
+  f.ctx.provide(
+    'workspaceRegistry',
+    fixtureWorkspaces({
+      list: () => [
+        { path: join(f.root, 'workspace'), sessionIds: [] },
+        { path: other, sessionIds: ['feedback-session'] }
+      ]
+    })
+  )
   const record = await seedTerminalRun(join(other, '.xuanling'), 'other-run')
   const blueprint = f.ctx.blueprint
 
@@ -93,7 +100,7 @@ test('conversation Run RPCs follow the caller Workspace; unscoped canvas RPCs ke
 
 test('an explicit workspaceRoot pins the library regardless of the caller session', async t => {
   const f = await fixture(t)
-  f.ctx.provide('workspaceRegistry', { list: () => [{ path: join(f.root, 'elsewhere'), sessionIds: ['feedback-session'] }] })
+  f.ctx.provide('workspaceRegistry', fixtureWorkspaces({ list: () => [{ path: join(f.root, 'elsewhere'), sessionIds: ['feedback-session'] }] }))
   const saved = await f.ctx.blueprint.withSessionWorkspace('feedback-session', () =>
     f.ctx.blueprint.createDefinition({ requestId: 'pinned', definitionJson: JSON.stringify(definition('pinned')) })
   )

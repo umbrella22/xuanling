@@ -520,7 +520,11 @@ import { spawnSync } from 'node:child_process'
 test('fractional world coordinates terminate collision projection within bounded process', () => {
   const moduleUrl = new URL('../../src/client/features/authoring/logic/graph/layout-collisions.ts', import.meta.url).href
   const script = `import {projectLayoutCollisions} from ${JSON.stringify(moduleUrl)};const r=projectLayoutCollisions([{id:'fixed',x:0,y:7.41,width:220,height:114.5,pinned:true},{id:'move',x:0,y:7.140000000000001,width:220,height:114.5}]);console.log(JSON.stringify({ok:r.ok,positions:r.ok?[...r.positions]:null}));`
-  const child = spawnSync(process.execPath, ['--experimental-transform-types', '--input-type=module', '-e', script], { timeout: 3000, encoding: 'utf8' })
+  const child = spawnSync(
+    process.execPath,
+    ['--import', new URL('../../scripts/test-tsx-register.mjs', import.meta.url).href, '--input-type=module', '-e', script],
+    { timeout: 3000, encoding: 'utf8' }
+  )
   assert.equal(child.error, undefined, 'projection must terminate; timeout is not an accepted geometry result')
   assert.equal(child.status, 0)
   const r = JSON.parse(child.stdout)

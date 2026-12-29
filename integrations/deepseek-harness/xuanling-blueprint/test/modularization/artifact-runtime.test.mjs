@@ -18,7 +18,6 @@ for (const [script, reportName] of [
       const result = spawnSync(
         process.execPath,
         [
-          '--experimental-transform-types',
           '--import',
           join(repository, 'integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs'),
           join(repository, 'test/blueprint/capabilities', script),

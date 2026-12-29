@@ -28,7 +28,7 @@ function applyEdits(content, edits) {
     if (!edit.replace_all && matches !== 1) throw new Error("conflict");
     working = edit.replace_all
       ? working.split(edit.old).join(edit.new)
-      : working.replace(edit.old, edit.new);
+      : working.replace(edit.old, () => edit.new);
     results.push({ index, replacements: edit.replace_all ? matches : 1 });
   }
   return { content: working, edits: results };
@@ -106,10 +106,14 @@ function createHarness(initialFiles = {}) {
     fs_read_text(args) {
       const { file } = fileFor(args);
       if (file === undefined) throw new Error("not_found");
+      const source = file.content.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/gu) ?? [];
       return {
-        content: file.content,
+        content: source.slice(args.start_line - 1, args.end_line).join(""),
+        start_line: args.start_line,
+        end_line: Math.min(args.end_line, source.length),
         sha256: sha256(file.content),
-        total_lines: file.content.length === 0 ? 0 : file.content.split(/\r\n|\n|\r/u).length,
+        total_lines: source.length,
+        truncated: false,
         newline_style: "lf",
       };
     },
@@ -137,6 +141,9 @@ function createHarness(initialFiles = {}) {
     fs_edit(args) {
       const { absolute, file } = fileFor(args);
       if (file === undefined || sha256(file.content) !== args.expected_sha256) throw new Error("conflict");
+      if (!args.replace_all && file.content.split(args.old).length === 3) {
+        throw new Error('conflict: {"reason":"multiple_matches","matches":[{"line":1,"column":1},{"line":2,"column":1}]}');
+      }
       const planned = applyEdits(file.content, [{ old: args.old, new: args.new, replace_all: args.replace_all }]);
       files.set(absolute, { content: planned.content, version: `v${++revision}` });
       return {
@@ -181,6 +188,9 @@ function createHarness(initialFiles = {}) {
   const applyOfficialBridge = async (projectedCtx, config) => {
     assert.equal(config.serverName, "xuanling");
     assert.equal(config.failOnStartupError, true);
+    assert.equal(config.toolLoading, "eager");
+    assert.equal(config.closeTimeoutMs, 5_000);
+    assert.equal(Object.hasOwn(config, "toolExposure"), false);
     for (const [rawName, execute] of Object.entries(rawExecutors)) {
       projectedCtx.tools.register({
         name: `mcp__xuanling__${rawName}`,
@@ -195,8 +205,10 @@ function createHarness(initialFiles = {}) {
     }
   };
 
-  const applyNativeToolFs = async (projectedCtx) => {
-    for (const nativeName of ["read", "write", "edit", "read_image"]) {
+  const applyNativeToolFs = async (projectedCtx, config) => {
+    assert.equal(config.readImage, true);
+    for (const key of ["read", "write", "edit", "applyPatch"]) assert.equal(config[key], false);
+    for (const nativeName of ["read", "write", "edit", "read_image", "apply_patch"]) {
       projectedCtx.tools.register({
         name: nativeName,
         description: `native ${nativeName}`,
@@ -226,6 +238,7 @@ function createHarness(initialFiles = {}) {
     listeners,
     observed,
     rawCalls,
+    rawExecutors,
     applyOfficialBridge,
     applyNativeToolFs,
     mutateExternally,
@@ -277,7 +290,14 @@ test("replacement facade exposes only same-name filesystem tools and composes ap
     native: "read_image",
   });
 
-  const preExecute = harness.listeners.get("tools/pre-execute");
+  const gate = harness.listeners.get("tools/pre-execute");
+  const preExecute = (exec, next) => gate({ definition: harness.registered.get(exec.name), ...exec }, next);
+  const allow = async () => ({ kind: "allow" });
+  assert.equal((await preExecute({ name: "edit", definition: { name: "edit" } }, allow)).kind, "allow",
+    "a native tool with the same name retains its own policy");
+  const derived = { name: "write", origin: harness.registered.get("write") };
+  assert.equal((await preExecute({ name: "write", definition: derived }, allow)).kind, "ask");
+  assert.equal((await preExecute({ name: "edit", host: { id: "remote" } }, allow)).kind, "deny");
   assert.deepEqual(
     await preExecute({ name: "edit" }, async () => ({ kind: "allow" })),
     { kind: "ask", reason: "XuanLing filesystem mutation via edit" },
@@ -421,4 +441,115 @@ test("edit_batch injects every semantic preimage, preserves order, and keeps dry
   assert.equal(preview.dry_run, true);
   assert.equal(harness.contentOf("a.txt"), "done\n");
   assert.equal(harness.observed.length, 4, "dry-run emits no mutation observation");
+});
+
+test("the host forwards literal $ replacements and keeps Rust conflict coordinates", async () => {
+  const h = createHarness({ "a.txt": "one\n", "b.txt": "x\nx\n" });
+  await mountHarness(h);
+  const exec = execution({});
+  const call = (name, args) => h.registered.get(name).execute(args, exec);
+  await call("read", { file_path: "a.txt" });
+  const literal = "[$&] $$ $` $'";
+  const edits = [{ old: "one", new: literal }];
+  const plan = await call("edit_batch", { files: [{ path: "a.txt", edits }], dry_run: true });
+  assert.equal(plan.files[0].after_sha256, sha256(literal + "\n"));
+  assert.equal(h.contentOf("a.txt"), "one\n");
+  const result = await call("edit", { file_path: "a.txt", old_string: "one", new_string: literal });
+  assert.equal(result.after_sha256, plan.files[0].after_sha256);
+  assert.equal(h.contentOf("a.txt"), literal + "\n");
+  await call("read", { file_path: "b.txt" });
+  await assert.rejects(call("edit", { file_path: "b.txt", old_string: "x", new_string: "y" }), /multiple_matches.*line.*column/);
+  assert.equal(h.contentOf("b.txt"), "x\nx\n");
+  h.dispose();
+});
+
+test("failed post-write verification invalidates the observation and prevents blind retry", async () => {
+  const h = createHarness({ "a": "alpha" });
+  const hash = h.rawExecutors.fs_hash;
+  h.rawExecutors.fs_hash = (args) => {
+    if (h.contentOf("a") === "beta") throw new Error("interrupted");
+    return hash(args);
+  };
+  await mountHarness(h);
+  const exec = execution({});
+  await h.registered.get("read").execute({ file_path: "a" }, exec);
+  const edit = () => h.registered.get("edit").execute({ file_path: "a", old_string: "alpha", new_string: "beta" }, exec);
+  await assert.rejects(edit(), /WRITE_UNVERIFIED.*Read/);
+  assert.equal(h.contentOf("a"), "beta");
+  await assert.rejects(edit(), /NOT_OBSERVED/);
+  assert.equal(h.rawCalls.filter(c => c.name === "fs_edit").length, 1);
+  h.dispose();
+});
+
+test("a read racing a host version change never grants edit observations", async () => {
+  const h = createHarness({ a: "original" });
+  const read = h.rawExecutors.fs_read_text;
+  h.rawExecutors.fs_read_text = (args) => {
+    const snapshot = read(args);
+    h.mutateExternally("a", "new");
+    return snapshot;
+  };
+  await mountHarness(h);
+  const exec = execution({});
+  await assert.rejects(h.registered.get("read").execute({ file_path: "a" }, exec), /OBSERVATION_RACE/);
+  await assert.rejects(h.registered.get("edit").execute({ file_path: "a", old_string: "new", new_string: "bad" }, exec), /NOT_OBSERVED/);
+  assert.equal(h.observed.length, 0);
+  h.dispose();
+});
+
+test("a partial read never turns a later overwrite into a create diff or refreshes stale authorization", async () => {
+  const h = createHarness({ a: "first\nsecond\n" });
+  await mountHarness(h);
+  const exec = execution({});
+  const narrow = () => h.registered.get("read").execute({ file_path: "a", offset: 2, limit: 1 }, exec);
+  const write = () => h.registered.get("write").execute({ file_path: "a", content: "third" }, exec);
+  await narrow();
+  const update = await write();
+  assert.equal(update.operation, "update");
+  assert.equal(update.diffs[0].oldText, "first\nsecond\n");
+  h.mutateExternally("a", "fourth\nfifth");
+  await narrow();
+  h.mutateExternally("a", "user changed after read");
+  await assert.rejects(write(), /conflict/i);
+  assert.equal(h.contentOf("a"), "user changed after read");
+  assert.equal(h.rawCalls.filter(c => c.name === "fs_write_text").length, 1);
+  h.dispose();
+});
+
+test("loss of a settlement receipt invalidates verification; recovery retries only on request", async () => {
+  const { createChanges } = await import(new URL("changes.mjs", pathToFileURL(facadePath)));
+  const entries = new Map();
+  let requests = 0;
+  let release;
+  const inFlight = new Promise((resolve) => { release = resolve; });
+  const { tool, track } = createChanges({
+    entriesFor: () => entries,
+    invalidate() {},
+    verifyHash: async () => {},
+    async call(name) {
+      requests++;
+      if (requests === 1) {
+        await inFlight;
+        throw new Error("lost response");
+      }
+      assert.equal(name, "change_rollback");
+      return { change_id: "id", state: "rolled_back" };
+    },
+  });
+  track({}, { change_id: "id", change_state: "applied_awaiting_completion" }, [
+    { target: { displayPath: "file" }, before: { sha256: "a" }, after: "b" },
+  ]);
+  const execute = (action) => tool.execute({ action, change_id: "id" }, {});
+  await tool.execute({ action: "verify", change_id: "id", check: "files" }, {});
+  const rollback = execute("rollback");
+  await assert.rejects(execute("rollback"), /busy/);
+  release();
+  await assert.rejects(rollback, /lost response/);
+  const status = await execute("status");
+  assert.equal(status.state, "rollback_unconfirmed");
+  assert.equal(status.verification, null);
+  await assert.rejects(execute("commit"), /CHANGE_STATE/);
+  assert.equal(requests, 1);
+  assert.equal((await execute("rollback")).state, "rolled_back");
+  assert.equal(requests, 2);
 });

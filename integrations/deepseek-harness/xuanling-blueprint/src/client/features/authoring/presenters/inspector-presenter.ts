@@ -4,7 +4,7 @@ import { effectivePortVisibility, connectedPortEdges } from '../logic/graph/port
 import { graphNode } from '../logic/inspector/inspector-commands.ts'
 import type { InspectorSnapshot } from '../logic/inspector/inspector-commands.ts'
 import type { EditorNode, EditorEdge } from '../logic/graph/graph-editor.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { ModelCatalogStatus } from '../../../adapters/host/remote.ts'
 export type BindingField = 'agentRef' | 'outputSchemaRef' | 'skillRefs' | 'toolsetRefs'
 export interface InspectorResourceOption {

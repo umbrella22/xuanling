@@ -1,7 +1,7 @@
 /** Client-only editing drafts. The Host remains the authority on Save. */
 import { useMemo, useSyncExternalStore, useRef, useEffect } from 'react'
 import type { ResourceRef } from '../../../../../definition/types.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { ModelCatalogStatus } from '../../../../adapters/host/remote.ts'
 import type { HostResourceCatalogEntry } from '../../../../adapters/host/remote.ts'
 import type { EditorNode, GraphEditor } from '../../logic/graph/graph-editor.ts'

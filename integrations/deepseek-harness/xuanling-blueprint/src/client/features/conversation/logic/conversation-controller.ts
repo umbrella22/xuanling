@@ -38,7 +38,7 @@ export interface ConversationHost {
 
 /** Expose only the one read RPC; preserve native proxy receivers and strict wire decoding. */
 export function resolveConversationHost(ctx: { get(key: string): unknown }): ConversationHost | undefined {
-  const namespace = ctx.get('remote.blueprint') as RemoteNamespace | undefined
+  const namespace = ctx.get('remote:blueprint') as RemoteNamespace | undefined
   if (!namespace) return undefined
   const host: ConversationHost = {
     async inspectSession(args) {

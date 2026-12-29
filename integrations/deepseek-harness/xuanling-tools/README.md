@@ -4,7 +4,7 @@ English | [Simplified Chinese](README-ZH.md)
 
 **Additive DeepSeek Harness bundle for the complete XuanLing MCP catalog: all
 43 typed tools, added next to DSH's native tools.** Package
-`@xuanling-rs/xuanling-dsh-tools@0.12.0`.
+`@xuanling-rs/xuanling-dsh-tools@0.13.0`.
 
 ## What it is
 
@@ -37,9 +37,9 @@ switch.
 ## Requirements
 
 - DSH with the shipped `web` or `headless` profile.
-- Node.js 22.14 or newer.
+- Node.js `^24.22.3 || >=26.13.1`.
 - A DSH build that provides `@deepseek-ai/dsh-mcp-client` from the
-  `0.2.1-rc.2` capability channel.
+  `^0.4.0-rc.1` release line.
 - `XUANLING_WORKSPACE_ROOT` set to the confirmed absolute workspace in the
   environment that launches DSH; startup fails when it is missing.
 - macOS ARM64, Linux x64 with glibc 2.35+, or Windows x64 with MSVC.
@@ -48,21 +48,21 @@ switch.
 
 ```sh
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-tools@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-tools@0.13.0
 dsh --profile web --dump-config
 ```
 
 Keep the variable in the environment of every process that starts DSH. Use
 `--profile headless` for the headless profile; a custom new profile name starts
 from the base bundle only. The profile gets
-`@xuanling-rs/xuanling-mcp@0.12.0`; no global package or `npx` is needed.
+`@xuanling-rs/xuanling-mcp@0.13.0`; no global package or `npx` is needed.
 
 ## Quickstart
 
 1. Restart the profile and refresh DSH.
 2. Ask the model to search `mcp_catalog__xuanling` for `system_info` and
    activate it; call `mcp__xuanling__system_info` and check that
-   `xuanling_version` is `0.12.0`.
+   `xuanling_version` is `0.13.0`.
 3. Activate one filesystem tool, for example `fs_stat`, and read a path inside
    `XUANLING_WORKSPACE_ROOT`. Paths outside the root are denied by design.
 
@@ -72,14 +72,40 @@ from the base bundle only. The profile gets
   capability root; the DSH process working directory is never authorization.
 - The Memory family uses the shared default `~/.xuanling/memory.db`, opened
   lazily on the first valid Memory call.
-- Only `mcp_catalog__xuanling` is visible initially. Search it and activate one
-  exact raw name per call; the tool appears on the next request. Do not
-  activate the whole catalog speculatively.
+- Only `mcp_catalog__xuanling` is initially visible. Activating an exact name, a
+  list, or a capability group exposes the selected tools on the next request.
 - Tool-call budget: 120 seconds. Long builds and watch processes belong to
   Harness background jobs.
 - Process tools run explicit program + argv without a shell and use a minimal
   environment by default (`inherit_env: false`).
 - The server name is fixed to `xuanling`; public names are `mcp__xuanling__*`.
+
+## Search and activate tools
+
+`mcp_catalog__xuanling` accepts an empty `query` to browse, or a tool name,
+description fragment or alias such as `grep`, `batch edit` or `批量编辑`.
+Results rank exact names first, then aliases, then partial matches. Each page
+contains at most eight entries. Repeat the same query with `offset` set to
+`next_offset` until `truncated` is false. Search alone activates nothing.
+
+```json
+{"query":"batch edit","activate_many":["fs_search","fs_read_text","fs_edit_batch"]}
+```
+
+The original `activate` string, the non-empty `activate_many` list and one
+`activate_group` can be combined. Names are exact, case-sensitive raw names;
+aliases work only in searches. `available_groups` lists complete groups:
+
+- `coding`: `fs_glob`, `fs_search`, `fs_read_text`, `fs_edit`, `fs_edit_batch`.
+- `filesystem`: all 17 file tools, including mutations.
+- `project`: `project_detect`, `project_command`, `project_run`.
+- `changes`: `change_commit`, `change_rollback`.
+- `memory`: the nine Memory tools.
+
+The catalog checks all names before registration and deduplicates them. An
+unknown name or unavailable group rejects the request. Registration failure
+removes only the newly added tools. `active_tools` reports the resulting set.
+Activation changes visibility; it does not invoke a tool or grant approval.
 
 ## Limits and safety
 
@@ -91,8 +117,8 @@ from the base bundle only. The profile gets
   approval and an OS sandbox; minimal environments are the default.
 - **Shared store.** `~/.xuanling/memory.db` is shared with other XuanLing
   deployments; never put secrets or private user content in it.
-- **Lazy activation has a cost.** Each new tool costs an activation step and an
-  extra model turn, and activation sets do not survive a restart.
+- **Lazy activation.** One request can enable several tools for the next turn.
+  Activation sets do not survive a restart.
 - **Platform limits.** Unsupported OS, CPU, or libc combinations fail with an
   explicit launcher error.
 
@@ -106,7 +132,7 @@ from the base bundle only. The profile gets
   background job and resume with a follow-up call.
 - **A program is not found with `inherit_env: false`.** Retry with
   `inherit_env: true` only when inheriting the login environment is acceptable.
-- **Launcher or version mismatch.** Reinstall the exact `0.12.0` version; do not
+- **Launcher or version mismatch.** Reinstall the exact `0.13.0` version; do not
   mix versions in one profile, and remove any other XuanLing runtime bundle.
 
 ## Links

@@ -119,7 +119,7 @@ pub(crate) async fn probe_version(
 /// Extract the same version token from a configuration pin or a CLI banner.
 pub(crate) fn version_token(text: &str) -> Option<&str> {
     text.split_ascii_whitespace()
-        .map(|token| token.strip_prefix('v').unwrap_or(token))
+        .map(|token| token.trim_prefix('v'))
         .find(|token| {
             let core = token.split(['-', '+']).next().unwrap_or_default();
             let mut parts = core.split('.');

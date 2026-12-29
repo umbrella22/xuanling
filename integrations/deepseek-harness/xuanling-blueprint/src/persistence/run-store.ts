@@ -891,7 +891,7 @@ export class RunStore {
     } catch {
       throw new TeamOutputRejectedError(runId, 'artifact-schema-invalid')
     }
-    const nativeName = `bp-${randomUUID()}`
+    const nativeName = `bp-${randomUUID().replaceAll('-', '').slice(0, 28)}`
     const matching = (record: RunRecord): boolean => {
       const { node, stage } = frozenArtifactNode(record)
       if (stage.attemptId !== frozen.attemptId || !node.teamStage!.members.some(member => member.name === frozen.logicalName))

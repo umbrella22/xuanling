@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { configuration, revalidateConfiguration, isolatedEnvironment, isolatedJourneyEnvironment, profilePatch, runIsolatedJourney } from '../live/journey.mjs'
 import { assertStructuredJourney, sha256, createReceipt, classifyFailure, runIsolatedStructured } from '../live/runtime-contracts-journey.mjs'
-import { getBuiltinModels } from '../../../../../test/blueprint/node_modules/@earendil-works/pi-ai/dist/providers/all.js'
+import { getBuiltinModels } from '../../../../../test/blueprint/capabilities/pi-catalog.mjs'
 import { builtinModel } from '../live/builtin-provider-configuration.mjs'
 const KEY = 'controlled-opaque-builtin-sentinel'
 function fixture(provider = 'deepseek', model = 'deepseek-flash') {
@@ -306,7 +306,7 @@ const receiptSpec = () => ({
   cwd: '/workspace/blueprint',
   before: { revision: 'a'.repeat(40), source_sha256: 'b'.repeat(64), artifact_sha256: 'c'.repeat(64) },
   after: { revision: 'a'.repeat(40), source_sha256: 'b'.repeat(64), artifact_sha256: 'c'.repeat(64) },
-  identity: { os: 'darwin', arch: 'arm64', osRelease: '25.0', node: 'v24.11.1', dshVersion: '0.2.1-rc.2' },
+  identity: { os: 'darwin', arch: 'arm64', osRelease: '25.0', node: 'v24.24.0', dshVersion: '0.4.0-rc.1' },
   result: { status: 'not-run', code: 'LIVE_CONFIGURATION_MISSING', exit_code: 2 },
   protocol: 'openai-completions'
 })

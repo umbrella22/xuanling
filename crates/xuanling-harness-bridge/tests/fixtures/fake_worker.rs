@@ -29,7 +29,9 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(5));
             }
             emit(r#"{"type":"status","phase":"turn_end","reason":{"kind":"completed"}}"#);
-            emit_final("OK");
+            emit(
+                r#"{"type":"final","sessionId":"dsh-fixture-session","reason":{"kind":"completed"},"text":"OK"}"#,
+            );
             return;
         }
         Some("--version") => {
@@ -40,7 +42,7 @@ fn main() {
                 .and_then(|arg| std::path::Path::new(arg).file_name())
                 .is_some_and(|name| name == "fixture-dsh")
             {
-                println!("dsh 0.2.2-rc.5");
+                println!("dsh 0.4.0-rc.1");
             } else {
                 println!("codex-cli 0.171.0");
             }

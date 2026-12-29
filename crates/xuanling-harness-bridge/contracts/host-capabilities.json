@@ -229,6 +229,23 @@
           "binary_sha256": "66aae5833025ae37c16dc3809914bcad2140d17a52bed5013e60f5814fe0b5c6",
           "probe_sha256": "6fbdc619049125b50a4e83f427c0885fe370b86713748e5ce3ee738f349596f6"
         }
+      },
+      {
+        "status": "passed",
+        "workers": {
+          "dsh": "0.4.0-rc.1"
+        },
+        "receipt": {
+          "file": "../evidence/2026-12-29-dsh-0.4.0-rc.1-macos.txt",
+          "sha256": "90c7088a988975c45258316e60d5df14896d53b1a1df5f81a3869fc1c59a7600",
+          "date": "2026-12-29",
+          "platform": "macos-aarch64",
+          "base_revision": "c2fe69fb3d20081c7a6693ee390a31840931b340",
+          "bridge_version": "0.12.0",
+          "binary_sha256": "40539b044cc30dfaaef9ce9d95abaa6009e03084ebd4a5a5de95b0a315355d33",
+          "probe_sha256": "b6138d0bf0d6971af3dc5d7da12474de19267fb1a011c1f6d97f840fdf53288c",
+          "shared_probe_sha256": "6fbdc619049125b50a4e83f427c0885fe370b86713748e5ce3ee738f349596f6"
+        }
       }
     ]
   }

@@ -1,5 +1,5 @@
+import { fixtureTools, dispatchTool } from './runtime-contracts/dsh-fixture.mjs'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ export async function fixture(t, { emptyConfig = false, workspace = true, approv
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${root}/profile/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  const tools = new ToolRuntime(ctx, { mode: 'native' })
+  const tools = fixtureTools(ctx)
   if (preExecute) ctx.on('tools/pre-execute', preExecute)
   if (workspace) ctx.provide('workspaceController', { initializeDefault: async () => ({ workspace: { path: join(root, 'workspace') } }) })
   if (approval) ctx.provide('approval', { request: approval })
@@ -30,7 +30,7 @@ export async function fixture(t, { emptyConfig = false, workspace = true, approv
   })
   let call = 0
   const dispatch = (name, args, signal = new AbortController().signal) =>
-    tools.execute({
+    dispatchTool(tools, {
       name,
       arguments: args,
       callId: `feedback-${++call}`,

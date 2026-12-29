@@ -9,6 +9,16 @@ import { nodeContentMinimum } from '../logic/graph/node-geometry.ts'
 import { effectivePortVisibility } from '../logic/graph/port-visibility.ts'
 import { PALETTE_NODE_FOOTPRINT } from '../logic/graph/node-placement.ts'
 
+// Flow 13 measures numeric padding in pixels. Keep the viewport at 1 / (1 + expansion)
+// of the fitted scale by splitting the remaining fraction between opposite sides.
+function fitInset(expansion: number): `${number}%` {
+  return `${(50 * expansion) / (1 + expansion)}%`
+}
+
+export const editorFitPadding = fitInset(0.2)
+// Reserve extra vertical space for the legend and minimap on the read-only graph.
+export const conversationFitPadding = { x: fitInset(0.06), y: fitInset(0.16) } as const
+
 type Translator = BlueprintLocaleProps['t']
 export function resourceDisplayName(
   refId: string,

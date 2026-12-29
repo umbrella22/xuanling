@@ -54,7 +54,7 @@ const report = {
   started_at: new Date().toISOString(),
   node: process.version,
   invocation: {
-    command: 'node --experimental-transform-types --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/artifact-loader.mjs --report-dir docs/validation/blueprint/current/w1',
+    command: 'node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/artifact-loader.mjs --report-dir docs/validation/blueprint/current/w1',
     argv: process.argv.slice(2),
     reportDir: REPORT_DIR,
     reportPath: REPORT_PATH
@@ -63,7 +63,7 @@ const report = {
     stub_oracle: true,
     real_host_gate: 'not-run',
     real_host_receipt: null,
-    required_host_version: '>=0.2.1-alpha.5',
+    required_host_version: '^0.4.0-rc.1',
     stub_green_does_not_prove_real_host: true
   },
   green: {},
@@ -117,10 +117,13 @@ const writeTampered = (tempDir, name, text) => {
   return path
 }
 
-const stripFirst = (text, pattern, replacement) => {
-  const index = text.search(pattern)
-  if (index < 0) throw new Error('tamper pattern not found')
-  return text.slice(0, index) + text.slice(index).replace(pattern, replacement)
+// The wrapper footer is part of the bundle contract. Minifiers may emit assignments,
+// getters, or different string delimiters inside the closure.
+const replaceFooter = (text, replacement) => {
+  const footer = 'return module.exports;'
+  const index = text.lastIndexOf(footer)
+  if (index < 0) throw new Error('bundle footer not found')
+  return text.slice(0, index) + replacement + text.slice(index + footer.length)
 }
 
 let exitCode = 0
@@ -201,11 +204,11 @@ try {
     loadClosureArtifact({ table, artifactPath: path, applySourceMarkers: false })
   }))
   redResults.push(await expectTyped('closure without apply export', 'ARTIFACT_EXPORT_CONTRACT_INVALID', async () => {
-    const path = writeTampered(tempDir, 'no-apply.js', stripFirst(closure, /exports\.apply=[A-Za-z_$][\w$]*,/, ''))
+    const path = writeTampered(tempDir, 'no-apply.js', replaceFooter(closure, 'const { apply, ...rest } = module.exports; return rest;'))
     loadClosureArtifact({ table, artifactPath: path, applySourceMarkers: false })
   }))
   redResults.push(await expectTyped('factory requests module outside the shared table', 'ARTIFACT_REQUEST_OUTSIDE_SHARED_TABLE', async () => {
-    const path = writeTampered(tempDir, 'outside-table.js', closure.replace('require("react")', '(require("react"),require("react/no-such-subpath"))'))
+    const path = writeTampered(tempDir, 'outside-table.js', replaceFooter(closure, 'require("react/no-such-subpath"); return module.exports;'))
     loadClosureArtifact({ table, artifactPath: path, applySourceMarkers: false })
   }))
   redResults.push(await expectTyped('stub loader omits react/jsx-runtime', 'ARTIFACT_MODULE_MISSING', async () => {

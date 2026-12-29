@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import { nativeSessionLineage } from '../../src/conversation/native-session-lineage.ts'
 import { publicHost, textResponse } from './public-host-fixture.mjs'
 
@@ -11,7 +11,7 @@ const message = (text, rpcId) => createUserMessage({ content: [{ type: 'text', t
 
 test('public Host seam: same scoped one-shot Agent accepts successive human inbox turns; generic continuation rejects', async t => {
   const { ctx, adapter, selection } = await publicHost(t, [textResponse('need clarification'), textResponse('revised answer')])
-  const parent = await ctx.agentLoop.create(SessionId('managed-parent'), selection)
+  const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('managed-parent'), agentOptions: selection })
   const id = SessionId('managed-child')
   const lineage = nativeSessionLineage(ctx, { kind: 'tool', sessionId: parent.session.id, callId: 'start' }, id)
   const handle = await ctx.agents.create({

@@ -1,6 +1,6 @@
 /**
  * W1 / Worker A: SOURCE regressions, not lib/build tests or live-provider evidence.
- * Run: node --experimental-transform-types --test <absolute path to this file>
+ * Run: node --import ./scripts/test-tsx-register.mjs --test <absolute path to this file>
  *
  * Host double follows DSH core/agent/src/{index,runtime-types}.ts and
  * core/agent-loop/src/agent.ts: setup precedes publication, followup returns
@@ -26,9 +26,12 @@ import { setImmediate as nextEventLoopTurn } from 'node:timers/promises'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
+import ToolsService from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted'
 import { createMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { BlueprintService } from '../../src/index.ts'
 import { BlueprintAgentExecutor } from '../../src/host/agent-executor.ts'
 import { decodeDefinition, validateDefinition } from '../../src/definition/index.ts'
@@ -54,18 +57,9 @@ function registryDouble(onTurn = turn => turn.finish(COMPLETED, 'HOST_OUTPUT_SEN
       options.signal?.throwIfAborted()
       let agentCtx
       const id = SessionId(options.sessionId)
-      const session = Session.create(
-        id,
-        options.seed,
-        {
-          version: SESSION_FORMAT_VERSION,
-          id,
-          createdAt: Date.now(),
-          isSeeded: false,
-          ...options.meta
-        },
-        options.inheritedEventCount
-      )
+      const data = await ownerCtx.sessionData.create(id, options.meta ?? {})
+      ownerCtx.effect(() => () => data.close())
+      const session = Session.fromData(data, { mode: 'create' })
       const idle = deferred()
       const controller = new AbortController()
       const call = {
@@ -185,7 +179,9 @@ async function harness(t, host = registryDouble()) {
       return 100
     }
   })
-  new ToolRuntime(ctx, { mode: 'native' })
+  await ctx.plugin(PersistedSessionData)
+  const tools = new ToolsService(ctx)
+  tools.setRoot(new NativeToolRegistry())
   host.bindOwner(ctx)
   ctx.provide('agents', host.registry)
   const fiber = await ctx.plugin(BlueprintService)

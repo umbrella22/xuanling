@@ -14,10 +14,10 @@ import { runConversationBrowser, publicObserverSnapshot, observeNativeRequests }
 const HERE = dirname(fileURLToPath(import.meta.url))
 const HELP = `Independent native DSH conversation collector (Main review/build required).
 Usage:
-  node --experimental-transform-types test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode readiness --install-mode linked --report-dir <absolute-NEW-directory-under-${REPORT_ROOT}>
-  node --experimental-transform-types test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode readiness --install-mode cli --pnpm-executable <absolute-installed-pnpm-bin.cjs-or-mjs> --report-dir <absolute-NEW-directory>
-  node --experimental-transform-types test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode keyless --install-mode cli --fixture <absolute-main-reviewed-fixture.mjs> --report-dir <absolute-NEW-directory>
-  node --experimental-transform-types test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode live --install-mode cli --fixture <absolute-main-reviewed-fixture.mjs> --key-file <absolute-isolated-key.txt> --provider-base-url <https-endpoint-without-auth-query> --provider-model <model-id> --provider-protocol <openai-completions|openai-responses|anthropic-messages> --report-dir <absolute-NEW-directory>
+  node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode readiness --install-mode linked --report-dir <absolute-NEW-directory-under-${REPORT_ROOT}>
+  node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode readiness --install-mode cli --pnpm-executable <absolute-installed-pnpm-bin.cjs-or-mjs> --report-dir <absolute-NEW-directory>
+  node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode keyless --install-mode cli --fixture <absolute-main-reviewed-fixture.mjs> --report-dir <absolute-NEW-directory>
+  node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/conversation-ui.mjs --plan-id ${PLAN_ID} --mode live --install-mode cli --fixture <absolute-main-reviewed-fixture.mjs> --key-file <absolute-isolated-key.txt> --provider-base-url <https-endpoint-without-auth-query> --provider-model <model-id> --provider-protocol <openai-completions|openai-responses|anthropic-messages> --report-dir <absolute-NEW-directory>
 Flags (both --flag value and --flag=value; unknown/duplicate/missing rejected):
   --help                    Standalone; no imports of Host/product code, installs, key read or calls.
   --plan-id                 Required, exactly ${PLAN_ID}.
@@ -123,7 +123,7 @@ export function parseCli(args) {
 }
 
 export function collectorProvenance(fixture, pnpmExecutable) {
-  const paths = ['conversation-ui.mjs', 'conversation-evidence.mjs', 'conversation-runtime.mjs', 'conversation-browser.mjs',
+  const paths = ['conversation-ui.mjs', 'conversation-evidence.mjs', 'conversation-runtime.mjs', 'pnpm-binary.mjs', 'conversation-browser.mjs',
     'conversation-observer.mjs', 'conversation-credential.mjs', 'comfy-motion-ui.mjs', 'probe.mjs']
   return { helpers: paths.map(path => ({ path, sha256: sha256(readFileSync(join(HERE, path))) })),
     fixture: fixture ? { path: fixture, sha256: sha256(readFileSync(fixture)) } : null,

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOT, currentCommit, parseArgs, readJson, readWorkspaceVersion, requiredArg, run, stableJson } from "./shared.mjs";
+import { REPO_ROOT, currentCommit, parseArgs, parsePackResult, readJson, readWorkspaceVersion, requiredArg, run, stableJson } from "./shared.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const output = path.resolve(requiredArg(args, "out"));
@@ -33,7 +33,7 @@ try {
   }
   await writeFile(path.join(staging, "package.json"), stableJson({ ...manifest, xuanlingRelease: { sourceCommit: commit } }));
   const { stdout } = await run("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", output], { cwd: staging });
-  const [packed] = JSON.parse(stdout);
+  const packed = parsePackResult(stdout, manifest.name);
   assert.deepEqual(packed.files.map((file) => file.path).sort(), files);
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const inventory = [];

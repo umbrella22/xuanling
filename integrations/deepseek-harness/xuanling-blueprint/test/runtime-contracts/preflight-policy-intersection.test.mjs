@@ -13,7 +13,7 @@ test('C-02 allowlist intersection: names outside the declared union never expand
     onTurn: async call => {
       call.allowed = await executeTool(call, 'read_allowed')
       call.outside = await executeTool(call, 'write_other')
-      call.visible = call.agent.ctx.tools.schemas(call.agent).map(tool => tool.name)
+      call.visible = call.agent.ctx.tools.getAll(call.agent).map(tool => tool.name)
       call.finish()
     }
   })
@@ -34,7 +34,7 @@ test('C-02 allowlist disjoint intersection: registered outsiders yield empty per
     onTurn: async call => {
       call.declared = await executeTool(call, 'read_allowed')
       call.outside = await executeTool(call, 'write_other')
-      call.visible = call.agent.ctx.tools.schemas(call.agent).map(tool => tool.name)
+      call.visible = call.agent.ctx.tools.getAll(call.agent).map(tool => tool.name)
       call.finish()
     }
   })
@@ -55,7 +55,7 @@ test('C-02 exact registered tool names: non-ASCII slash and leading digits survi
     onTurn: async call => {
       call.result = await executeTool(call, name)
       call.outside = await executeTool(call, 'read_allowed')
-      call.visible = call.agent.ctx.tools.schemas(call.agent).map(tool => tool.name)
+      call.visible = call.agent.ctx.tools.getAll(call.agent).map(tool => tool.name)
       call.finish()
     }
   })
@@ -76,22 +76,21 @@ test('C-02 exact registered tool names: non-ASCII slash and leading digits survi
   assert.deepEqual(record.attempts[0].diagnostics.tools.effectiveNames, [name])
 })
 
-test('C-01/C-08 createAgent compatibility: readiness matches the retained public factory fallback and real scoped setup', async t => {
+test('C-01/C-08 AgentRegistry.create: readiness matches the public factory and real scoped setup', async t => {
   const h = await harness(t, {
     onTurn: call => {
-      call.visible = call.agent.ctx.tools.schemas(call.agent).map(tool => tool.name)
+      call.visible = call.agent.ctx.tools.getAll(call.agent).map(tool => tool.name)
       call.finish()
     }
   })
   const create = h.host.registry.create
   let factoryOwner
-  delete h.host.registry.create
-  h.host.registry.createAgent = async (owner, options) => {
-    factoryOwner = owner
+  h.host.registry.create = async function (options) {
+    factoryOwner = this
     return await create(options)
   }
   const doc = await h.save(definition())
-  const args = { blueprintId: doc.blueprintId, expectedRevision: doc.documentRevision, inputJson: '{}', requestId: 'create-agent-fallback' }
+  const args = { blueprintId: doc.blueprintId, expectedRevision: doc.documentRevision, inputJson: '{}', requestId: 'agent-registry-create' }
   const report = await h.service.preflightRun(argsWithoutRequest(args))
   assert.equal(report.canStart, true)
   assert.ok(report.checks.some(check => check.code === 'agent-factory-ready' && check.status === 'pass'))
@@ -100,7 +99,7 @@ test('C-01/C-08 createAgent compatibility: readiness matches the retained public
   await drain(h)
   assert.equal((await records(h)).find(run => run.runId === admitted.runId).state, 'succeeded')
   assert.equal(h.host.calls.length, 1)
-  assert.ok(factoryOwner?.get('tools'), 'compatibility factory receives a real service owner Context')
+  assert.equal(factoryOwner, h.host.registry, 'the registry remains the method owner')
   assert.deepEqual(h.host.calls[0].visible, [], 'omitted grants still mean empty business permission')
 })
 

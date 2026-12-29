@@ -13,7 +13,7 @@ import { preparePublicAction } from './compact-ui-entry.mjs'
 import { readZip } from '../../../integrations/deepseek-harness/xuanling-blueprint/src/portability/zip.ts'
 
 if (process.argv.includes('--help')) {
-  console.log('node --experimental-transform-types test/blueprint/capabilities/host-resources-model-ui.mjs --report-dir <fresh absolute directory>'); process.exit(0)
+  console.log('node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/host-resources-model-ui.mjs --report-dir <fresh absolute directory>'); process.exit(0)
 }
 assert.equal(process.argv[2], '--report-dir')
 const reportDir = resolve(process.argv[3]); mkdirSync(reportDir, { recursive: true })

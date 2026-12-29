@@ -1,6 +1,6 @@
 {
   "name": "@xuanling-rs/xuanling-dsh-harness",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Result-only Harness Bridge provider and blocking tool for DeepSeek Harness and Blueprint.",
   "license": "MIT",
@@ -15,17 +15,18 @@
   "main": "./index.mjs",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:blueprint": "node --experimental-transform-types --import ../xuanling-blueprint/scripts/test-tsx-register.mjs --test test/blueprint.integration.mjs"
+    "test:blueprint": "node --import ../xuanling-blueprint/scripts/test-tsx-register.mjs --test test/blueprint.integration.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.2.0"
+    "@modelcontextprotocol/client": "2.6.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-subagent": ">=0.2.1-rc.2",
-    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2"
+    "@deepseek-ai/dsh-subagent": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.1"
   },
   "engines": {
-    "node": ">=22.14.0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.4.0-rc.1"
   },
   "dsh": {
     "bundle": {

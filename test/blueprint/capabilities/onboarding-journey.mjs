@@ -9,7 +9,7 @@ const steps = new Map([
   ['预览版说明', { kind: 'preview', action: '继续' }],
   ['Add an API key to get started', { kind: 'keyless', action: 'Configure later' }],
   ['添加一个 API Key 开始使用', { kind: 'keyless', action: '稍后配置' }],
-  // DSH >= 0.2.1-alpha.5 projects settings.models.sign-in into the credential step.
+  // DSH 0.4 projects settings.models.sign-in into the credential step.
   // AccountOnboarding's Close completes that step without starting sign-in.
   ['Get started', { kind: 'account', action: 'Close' }],
   ['开始使用', { kind: 'account', action: '关闭' }],

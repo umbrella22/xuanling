@@ -524,7 +524,7 @@ test('C-07 remote preflight capability: exact saved revision/input wire and stri
       return { ok: true, value: descriptor.result.create().parse(report) }
     }
   }
-  const host = resolveBlueprintHost({ get: key => (key === 'remote.blueprint' ? namespace : undefined) })
+  const host = resolveBlueprintHost({ get: key => (key === 'remote:blueprint' ? namespace : undefined) })
   assert.equal(typeof host.preflightRun, 'function', 'C-07 PREFLIGHT_ADAPTER_UNAVAILABLE: browser HostLink lacks check operation')
   assert.deepEqual(await host.preflightRun(args.blueprintId, args.expectedRevision, args.inputJson), report)
   assert.deepEqual(seen, args)
@@ -624,7 +624,7 @@ test('C-07 old Host: check is explicitly capability-unavailable, never silently 
     },
     inspectRun: async args => ({ ok: true, value: await f.host.inspectRun(args.runId) })
   }
-  const host = resolveBlueprintHost({ get: key => (key === 'remote.blueprint' ? namespace : undefined) })
+  const host = resolveBlueprintHost({ get: key => (key === 'remote:blueprint' ? namespace : undefined) })
   const workspace = new BlueprintWorkspace(host)
   await workspace.initialize()
   await workspace.load('flow-ui')

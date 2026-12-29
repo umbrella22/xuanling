@@ -92,7 +92,7 @@ const installedLocale = actualFactory(
   browserClient('@deepseek-ai/dsh-client-locale'),
   new Map([
     ...seeds,
-    ['@deepseek-ai/dsh-client-ui-primitives', unmountedViewDependency('ui-primitives')],
+    ['@deepseek-ai/dsh-client-ui-primitives/client', unmountedViewDependency('ui-primitives')],
     ['@deepseek-ai/dsh-client-store', unmountedViewDependency('store')]
   ])
 )
@@ -179,11 +179,18 @@ async function provideConversationServices(client) {
       super(ctx, 'uiSession')
     }
   }
+  const activated = []
+  client.provide('uiConversation', {
+    binding(owner) {
+      assert.equal(owner, binding, 'the view activation must target the retained binding')
+      return { activate: target => activated.push(target) }
+    }
+  })
   const sessions = client.plugin(SessionsFixture),
     uiSession = client.plugin(UiSessionFixture)
   await sessions
   await uiSession
-  return { sessions, uiSession, addresses, projectionReads, bindings, onRefresh: callback => (onRefresh = callback) }
+  return { sessions, uiSession, addresses, projectionReads, bindings, activated, onRefresh: callback => (onRefresh = callback) }
 }
 
 async function fixture(t, { gateway = true, localeReady = true, conversationReady = false, setupHost } = {}) {
@@ -214,6 +221,11 @@ async function fixture(t, { gateway = true, localeReady = true, conversationRead
   const rows = new Set()
   const slotEvents = []
   const slotControllers = new Set()
+  const conversationStore = {
+    create: () => {
+      throw new Error('store must be resolved by the renderer')
+    }
+  }
   const locale = new installedLocale.LocaleRuntime(client, undefined, { languages: ['en'], preference: null })
   if (localeReady) client.provide('locale', locale)
   class ConfiguredBlueprint extends TypertRemoteService {
@@ -284,7 +296,7 @@ async function fixture(t, { gateway = true, localeReady = true, conversationRead
     inject(key, register) {
       const controller = { key }
       const disposeController = this.ctx.effect(() => {
-        slotEvents.push({ key, namespaceReady: client.get('remote.blueprint') !== undefined })
+        slotEvents.push({ key, namespaceReady: client.get('remote:blueprint') !== undefined })
         slotControllers.add(controller)
         const disposeRegistration = register()
         assert.equal(typeof disposeRegistration, 'function', 'NATIVE_SLOT_CALLBACK_MUST_RETURN_DISPOSER')
@@ -298,6 +310,9 @@ async function fixture(t, { gateway = true, localeReady = true, conversationRead
       return () => {
         void disposeController()
       }
+    }
+    entriesOfSlot(key) {
+      return key === 'conversation.session' ? [{ store: conversationStore }] : []
     }
     register(options, component) {
       const row = { options, component }
@@ -349,11 +364,11 @@ function ownContribution(ctx, contribution) {
 async function withHost(client, operation) {
   let result
   const fiber = client.plugin({
-    inject: ['remote.blueprint'],
+    inject: ['remote:blueprint'],
     apply: async scope => {
       const link = resolveBlueprintHost(scope)
       assert.ok(link, 'NATIVE_EXACT_NAMESPACE_MUST_RESOLVE')
-      result = await operation(link, scope.get('remote.blueprint'))
+      result = await operation(link, scope.get('remote:blueprint'))
     }
   })
   try {
@@ -386,19 +401,36 @@ async function durableFixture(t, { teamAvailable = true, leadRole = 'lead' } = {
       await opened.close()
     }
   }
-  const team = {
-    membership(agent) {
+  // In 0.4 Team supplies the task board, while ancestry and cancellation
+  // belong to the subagent tree. Keep the unrelated child outside the stage.
+  const rootAgent = leadRole === 'lead' ? lead : { id: 'different-root', session: { id: 'different-root' } }
+  const children = [
+    { id: 'unrelated-member', kind: 'child', parentId: lead.id, depth: 1, mode: 'continuable', path: 'unrelated', activity: 'running', hasChildren: false }
+  ]
+  const subagents = {
+    rootOf(agent) {
       assert.equal(agent, lead)
-      return { root: lead, id: lead.id, role: leadRole, name: 'lead' }
+      return rootAgent
     },
-    listMembers() {
-      return [{ id: 'unrelated-member', name: 'unrelated', status: 'running' }]
+    async listDescendants(parentId) {
+      assert.equal(parentId, lead.id)
+      return structuredClone(children)
     },
-    spawnTeammate() {
+    startActivation() {
       throw new Error('this fixture never spawns a member')
     },
     sendMessage() {
       throw new Error('this fixture never sends a message')
+    },
+    interrupt() {
+      effects.push('interrupt')
+      throw new Error('unrelated members must never be interrupted')
+    }
+  }
+  const team = {
+    isEnabled(agent) {
+      assert.equal(agent, lead)
+      return true
     },
     async createTask(agent, request) {
       assert.equal(agent, lead)
@@ -420,7 +452,7 @@ async function durableFixture(t, { teamAvailable = true, leadRole = 'lead' } = {
     listTasks() {
       return [...tasks.values()].map(task => structuredClone(task))
     },
-    updateTask(agent, request) {
+    async updateTask(agent, request) {
       assert.equal(agent, lead)
       assert.equal(request.action, 'delete')
       const task = tasks.get(request.taskId)
@@ -429,13 +461,6 @@ async function durableFixture(t, { teamAvailable = true, leadRole = 'lead' } = {
       task.revision++
       task.status = 'deleted'
       return structuredClone(task)
-    },
-    waitForChange() {
-      throw new Error('this fixture never waits for Team events')
-    },
-    interrupt() {
-      effects.push('interrupt')
-      throw new Error('unrelated members must never be interrupted')
     }
   }
   let f
@@ -443,6 +468,7 @@ async function durableFixture(t, { teamAvailable = true, leadRole = 'lead' } = {
     f = await fixture(t, {
       setupHost: async host => {
         host.provide('agents', { get: id => (id === lead.id ? lead : undefined) })
+        host.provide('subagents', subagents)
         if (teamAvailable) host.provide('agentTeams', team)
         serviceFiber = await host.plugin(BlueprintService, config)
       }
@@ -540,6 +566,7 @@ async function durableFixture(t, { teamAvailable = true, leadRole = 'lead' } = {
     root,
     lead,
     team,
+    subagents,
     tasks,
     effects,
     records,
@@ -570,14 +597,14 @@ test('native control: official mount of unchanged host descriptors routes throug
   assert.equal(value.definitions[0].blueprintId, document.blueprintId)
   assert.deepEqual(f.carrierCalls, [['/api', 'blueprint/listDefinitions', { args: { args: {} } }]])
   await assembly.dispose()
-  assert.equal(f.client.get('remote.blueprint'), undefined)
+  assert.equal(f.client.get('remote:blueprint'), undefined)
 })
 
 test('C-08 production apply mounts native contribution before registering namespace-dependent panel seats', async t => {
   const f = await fixture(t)
   const fiber = f.client.plugin(productionClient)
   await fiber
-  assert.ok(f.client.get('remote.blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
+  assert.ok(f.client.get('remote:blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
   assert.deepEqual(Array.from(ownDescriptors(f.client), d => d.id).sort(), TYPERT.invocations.map(d => d.id).sort())
   assert.equal(f.rows.size, 2, 'sidebar and main seats must both register')
   assert.equal(f.slotControllers.size, 2, 'both declared-seat lifetimes own actual controller disposers')
@@ -616,10 +643,10 @@ test('C-08 parent waits for official remote service without depending on its own
   const fiber = f.client.plugin(productionClient)
   await fiber
   assert.equal(f.rows.size, 0, 'PANEL_MUST_WAIT_FOR_NATIVE_GATEWAY')
-  assert.equal(f.client.get('remote.blueprint'), undefined)
+  assert.equal(f.client.get('remote:blueprint'), undefined)
   await f.client.plugin(installedGateway)
   await fiber
-  assert.ok(f.client.get('remote.blueprint'), 'NO_PARENT_NAMESPACE_INJECT_DEADLOCK')
+  assert.ok(f.client.get('remote:blueprint'), 'NO_PARENT_NAMESPACE_INJECT_DEADLOCK')
   assert.equal(f.rows.size, 2)
   assert.equal((await withHost(f.client, link => link.listDefinitions())).definitions[0].blueprintId, document.blueprintId)
 })
@@ -627,7 +654,7 @@ test('C-08 parent waits for official remote service without depending on its own
 test('C-08 native undeclared namespace guard remains enforced; declared panel child can route', async t => {
   const f = await fixture(t)
   await f.client.plugin(productionClient)
-  assert.ok(f.client.get('remote.blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
+  assert.ok(f.client.get('remote:blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
   let error
   await f.client.plugin({
     inject: ['slots'],
@@ -639,14 +666,14 @@ test('C-08 native undeclared namespace guard remains enforced; declared panel ch
       }
     }
   })
-  assert.match(error?.message ?? '', /cannot get property "remote\.blueprint" without inject/)
+  assert.match(error?.message ?? '', /cannot get property "remote:blueprint" without inject/)
   assert.equal((await withHost(f.client, link => link.listDefinitions())).definitions[0].blueprintId, document.blueprintId)
 })
 
 test('C-08 malformed native args are rejected by real strict host Gateway before business mutation', async t => {
   const f = await fixture(t)
   await f.client.plugin(productionClient)
-  assert.ok(f.client.get('remote.blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
+  assert.ok(f.client.get('remote:blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
   await withHost(f.client, async (_link, namespace) => {
     for (const [method, args] of [
       ['saveDefinition', { blueprintId: document.blueprintId, definitionJson: '{}', expectedRevision: null, rootDir: '/fixture/forbidden' }],
@@ -713,12 +740,12 @@ test('C-08 scoped disposal withdraws only blueprint methods and panel seats; rem
   const other = f.client.get('remote.other')[cordis.symbols.original]
   const fiber = f.client.plugin(productionClient)
   await fiber
-  assert.ok(f.client.get('remote.blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
-  const staleMethod = f.client.get('remote.blueprint').listDefinitions
+  assert.ok(f.client.get('remote:blueprint'), 'NATIVE_CONTRIBUTION_MUST_BE_MOUNTED_BY_PRODUCTION_APPLY')
+  const staleMethod = f.client.get('remote:blueprint').listDefinitions
   await fiber.dispose()
   assert.equal(f.rows.size, 0, 'scoped panel effects must be withdrawn')
   assert.equal(f.slotControllers.size, 0, 'ctx.effect releases inject controllers as well as seats')
-  assert.equal(f.client.get('remote.blueprint'), undefined, 'own namespace withdrawn')
+  assert.equal(f.client.get('remote:blueprint'), undefined, 'own namespace withdrawn')
   assert.equal(ownDescriptors(f.client).length, 0, 'own descriptors withdrawn')
   assert.equal(f.client.get('remote.other')[cordis.symbols.original], other, 'unrelated namespace retains identity')
   assert.equal(f.client.typert.remotes.list().filter(d => d.namespace === 'other').length, 1)
@@ -829,7 +856,7 @@ test('C-01 native locale dependency waits without mounting transport/seats; late
   const fiber = f.client.plugin(productionClient)
   await fiber
   assert.equal(f.rows.size, 0)
-  assert.equal(f.client.get('remote.blueprint'), undefined, 'no partial bootstrap before required locale')
+  assert.equal(f.client.get('remote:blueprint'), undefined, 'no partial bootstrap before required locale')
   assert.equal(f.locale.bind(BLUEPRINT_LOCALE)('panel.label'), 'panel.label')
   f.client.provide('locale', f.locale)
   await fiber
@@ -845,7 +872,7 @@ test('C-01 installed locale keeps bound t stable, applies zh/en and external fal
   await fiber
   const bound = f.locale.bind(BLUEPRINT_LOCALE)
   const seats = [...f.rows]
-  const namespace = f.client.get('remote.blueprint')[cordis.symbols.original]
+  const namespace = f.client.get('remote:blueprint')[cordis.symbols.original]
   const sidebar = seats.find(row => row.options.name === 'sidebar.panellist')
   const initialRevision = f.locale.getSnapshot().revision
   const revisions = []
@@ -869,7 +896,7 @@ test('C-01 installed locale keeps bound t stable, applies zh/en and external fal
   assert.equal(bound('absent.product.key'), 'absent.product.key', 'missing namespace/common keys retain native key fallback')
   assert.ok(revisions.length > 0 && revisions.every((r, index) => r > (revisions[index - 1] ?? initialRevision)))
   assert.deepEqual([...f.rows], seats, 'locale changes must not remount contributions')
-  assert.equal(f.client.get('remote.blueprint')[cordis.symbols.original], namespace)
+  assert.equal(f.client.get('remote:blueprint')[cordis.symbols.original], namespace)
   assert.deepEqual(f.carrierCalls, [], 'locale changes must never replay a command')
   assert.deepEqual(f.hostCalls, [])
 })
@@ -891,7 +918,7 @@ test('C-01 Cordis effect releases only own dictionaries on dispose; remount regi
   assert.equal(bound('status.saved'), 'status.saved')
   assert.equal(f.locale.bind('native.unrelated')('title'), 'Unrelated')
   assert.equal(f.rows.size, 0)
-  assert.equal(f.client.get('remote.blueprint'), undefined)
+  assert.equal(f.client.get('remote:blueprint'), undefined)
   const remounted = f.client.plugin(productionClient)
   await remounted
   assert.equal(f.locale.bind(BLUEPRINT_LOCALE), bound)
@@ -952,7 +979,7 @@ test('C-01/C-07 late conversation services add only the native seat; loss withdr
   const plugin = f.client.plugin(productionClient)
   await plugin
   const panel = [...f.rows].find(row => row.options.name === 'main')
-  const namespace = f.client.get('remote.blueprint')[cordis.symbols.original]
+  const namespace = f.client.get('remote:blueprint')[cordis.symbols.original]
   assert.equal(f.rows.size, 2, 'no conversation services do not block workspace startup')
   const services = await provideConversationServices(f.client)
   await plugin
@@ -963,10 +990,10 @@ test('C-01/C-07 late conversation services add only the native seat; loss withdr
     [...f.rows].find(row => row.options.name === 'main'),
     panel
   )
-  assert.equal(f.client.get('remote.blueprint')[cordis.symbols.original], namespace)
+  assert.equal(f.client.get('remote:blueprint')[cordis.symbols.original], namespace)
   await services.uiSession.dispose()
   assert.equal(f.rows.size, 2, 'optional conversation teardown leaves global seats mounted')
-  assert.equal(f.client.get('remote.blueprint')[cordis.symbols.original], namespace)
+  assert.equal(f.client.get('remote:blueprint')[cordis.symbols.original], namespace)
   assert.equal(f.carrierCalls.length, 0, 'service/seat transitions issue no business RPC')
 })
 
@@ -996,7 +1023,12 @@ test('execution sync C-02: optional native navigation arrives late, uses catalog
   const workspace = f.client.plugin(UiWorkspaceFixture)
   await workspace
   await plugin
-  const ready = [...f.rows].find(row => row.options.name === 'conversation.view').options.inject('native-session')
+  const selected = []
+  assert.equal(row.options.store, f.client.slots.entriesOfSlot('conversation.session')[0].store)
+  const ready = row.options.inject('native-session', { setView: view => selected.push(view) })
+  ready.selectChat()
+  assert.deepEqual(services.activated, ['chat'])
+  assert.deepEqual(selected, ['chat'])
   assert.equal(ready.controller, controller, 'navigation availability must not discard history selection or polling ownership')
   assert.equal(await ready.openSession('execution-child'), true)
   assert.equal(opened[0], address, 'forward the native catalog address, including actual direct parent and mode')
@@ -1220,7 +1252,7 @@ test('W2.6 durable C-06/C-08: malformed native result retains unknown-effect rec
   assert.equal(canonical.teamStage.attemptId, canonical.attempts[0].attemptId, 'public TeamStage is bound to the original graph Attempt')
   assert.equal(JSON.stringify(canonical).includes('PRIVATE_NATIVE_PAYLOAD_SENTINEL'), false)
   const nativeTasks = structuredClone([...f.tasks.entries()])
-  const nativeMembers = f.team.listMembers()
+  const nativeMembers = await f.subagents.listDescendants(f.lead.id)
   await f.reopen()
   const inspected = await withHost(f.client, link => link.inspectRun(run.admission.runId))
   assert.equal(inspected.state, 'recovery_required')
@@ -1250,7 +1282,7 @@ test('W2.6 durable C-06/C-08: malformed native result retains unknown-effect rec
   assert.deepEqual(f.effects, ['create'], 'FIRST_REOPEN_CANNOT_REDISPATCH_UNKNOWN_NATIVE_EFFECT')
   assert.equal(f.tasks.size, 1)
   assert.deepEqual([...f.tasks.entries()], nativeTasks)
-  assert.deepEqual(f.team.listMembers(), nativeMembers)
+  assert.deepEqual(await f.subagents.listDescendants(f.lead.id), nativeMembers)
   await f.reopen()
   for (let repeat = 0; repeat < 3; repeat++) {
     assert.deepEqual(await withHost(f.client, link => link.inspectRun(run.admission.runId)), inspected, 'second reopen and repeated inspect are read-only')
@@ -1264,5 +1296,5 @@ test('W2.6 durable C-06/C-08: malformed native result retains unknown-effect rec
   assert.deepEqual(f.effects, ['create'], 'UNKNOWN_NATIVE_EFFECT_CANNOT_BE_REDISPATCHED')
   assert.equal(f.tasks.size, 1, 'external fixture confirms one effect really happened')
   assert.deepEqual([...f.tasks.entries()], nativeTasks)
-  assert.deepEqual(f.team.listMembers(), nativeMembers, 'unrelated native member roster is unchanged')
+  assert.deepEqual(await f.subagents.listDescendants(f.lead.id), nativeMembers, 'unrelated native member roster is unchanged')
 })

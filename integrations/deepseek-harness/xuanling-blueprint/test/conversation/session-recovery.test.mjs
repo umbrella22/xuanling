@@ -85,7 +85,7 @@ test('recovery bridge forwards the Session-scoped reviewed sequence through the 
   }
   const host = resolveConversationHost({
     get(key) {
-      assert.equal(key, 'remote.blueprint')
+      assert.equal(key, 'remote:blueprint')
       return namespace
     }
   })

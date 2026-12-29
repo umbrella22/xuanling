@@ -51,18 +51,7 @@ test('W2 C-01 uses exact live Agent.id identity and rejects stale, teammate, des
     ['descriptor-child', descriptor]
   ])
   const service = {
-    membership(agent) {
-      return agent === lead ? { root: lead, id: 'team-1', role: 'lead', name: 'lead' } : { root: lead, id: 'team-1', role: 'teammate', name: 'worker' }
-    },
-    listMembers() {
-      return []
-    },
-    spawnTeammate() {
-      return Promise.resolve({})
-    },
-    sendMessage() {
-      return Promise.resolve({})
-    },
+    isEnabled: () => true,
     createTask() {
       return Promise.resolve({ id: 'task-1', revision: 1 })
     },
@@ -82,30 +71,20 @@ test('W2 C-01 uses exact live Agent.id identity and rejects stale, teammate, des
       return { previousStatus: 'running' }
     }
   }
-  const adapter = new TeamNativeAdapter({ agents: { get: id => live.get(id) }, agentTeams: service })
-  assert.equal(adapter.lead(lead).teamId, 'team-1')
+  const values = { agents: { get: id => live.get(id) }, agentTeams: service, subagents: { rootOf: () => lead } }
+  const adapter = new TeamNativeAdapter({ get: key => values[key] })
+  assert.equal(adapter.lead(lead).teamId, lead.id)
   assert.throws(() => adapter.lead({ id: 'lead' }), TeamIdentityUnavailableError)
   assert.throws(() => adapter.lead(teammate), TeamIdentityUnavailableError)
   assert.throws(() => adapter.lead(descriptor), TeamIdentityUnavailableError)
-  assert.throws(() => new TeamNativeAdapter({ agents: { get: id => live.get(id) } }).lead(lead), TeamCapabilityUnavailableError)
+  assert.throws(() => new TeamNativeAdapter({ get: key => (key === 'agents' ? values.agents : undefined) }).lead(lead), TeamCapabilityUnavailableError)
 })
 
 test('W2.7.3 every native Team operation revalidates the exact live Lead handle', async () => {
   const lead = { id: 'lead' }
   const live = new Map([['lead', lead]])
   const service = {
-    membership(agent) {
-      return { root: agent, id: 'team-1', role: 'lead', name: 'lead' }
-    },
-    listMembers() {
-      return []
-    },
-    spawnTeammate() {
-      return Promise.resolve({})
-    },
-    sendMessage() {
-      return Promise.resolve({})
-    },
+    isEnabled: () => true,
     createTask() {
       return Promise.resolve({ id: 'task-1', revision: 1 })
     },
@@ -125,14 +104,15 @@ test('W2.7.3 every native Team operation revalidates the exact live Lead handle'
       return { previousStatus: 'inactive' }
     }
   }
-  const adapter = new TeamNativeAdapter({ agents: { get: id => live.get(id) }, agentTeams: service })
+  const values = { agents: { get: id => live.get(id) }, agentTeams: service, subagents: { rootOf: () => lead } }
+  const adapter = new TeamNativeAdapter({ get: key => values[key] })
   const handle = adapter.lead(lead)
   live.set('lead', { id: 'lead' })
 
-  assert.throws(() => adapter.listMembers(handle), TeamIdentityUnavailableError)
+  await assert.rejects(() => adapter.listMembers(handle), TeamIdentityUnavailableError)
   assert.throws(() => adapter.getTask(handle, 'task-1'), TeamIdentityUnavailableError)
   assert.throws(() => adapter.listTasks(handle), TeamIdentityUnavailableError)
-  assert.throws(() => adapter.interrupt(handle, 'worker'), TeamIdentityUnavailableError)
+  await assert.rejects(() => adapter.interrupt(handle, 'worker', 'child-id'), TeamIdentityUnavailableError)
   await assert.rejects(
     () =>
       adapter.spawnTeammate(handle, {
@@ -148,7 +128,7 @@ test('W2.7.3 every native Team operation revalidates the exact live Lead handle'
   await assert.rejects(() => adapter.sendMessage(handle, { target: 'worker', content: [], signal: new AbortController().signal }), TeamIdentityUnavailableError)
   await assert.rejects(() => adapter.createTask(handle, { subject: 'subject', description: 'description' }), TeamIdentityUnavailableError)
   await assert.rejects(() => adapter.updateTask(handle, { taskId: 'task-1', expectedRevision: 1, action: 'delete' }), TeamIdentityUnavailableError)
-  await assert.rejects(() => adapter.waitForChange(handle, 1, new AbortController().signal), TeamIdentityUnavailableError)
+  await assert.rejects(() => adapter.waitForSettlement(handle, 'child-id'), TeamIdentityUnavailableError)
 })
 
 test('W2 C-02/C-03 creates revision-one task, updates by CAS, and replays without duplicate create', async t => {

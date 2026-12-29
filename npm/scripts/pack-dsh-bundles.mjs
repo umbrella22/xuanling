@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   currentCommit,
   parseArgs,
+  parsePackResult,
   readJson,
   requiredArg,
   run,
@@ -55,17 +56,13 @@ for (const { id, packageName } of DSH_BUNDLES) {
     await writeFile(path.join(stagingRoot, "package.json"), stableJson(stagedPackageJson));
     ({ stdout } = await run(
       "npm",
-      ["pack", "--json", "--pack-destination", destination],
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", destination],
       { cwd: stagingRoot },
     ));
   } finally {
     await rm(stagingParent, { force: true, recursive: true });
   }
-  const results = JSON.parse(stdout);
-  if (!Array.isArray(results) || results.length !== 1) {
-    throw new Error(`npm pack returned ${results.length} results for ${packageName}`);
-  }
-  const result = results[0];
+  const result = parsePackResult(stdout, packageName);
   const files = result.files.map((file) => file.path).sort();
   const expected = [...packageJson.files, "package.json"].sort();
   if (JSON.stringify(files) !== JSON.stringify(expected)) {

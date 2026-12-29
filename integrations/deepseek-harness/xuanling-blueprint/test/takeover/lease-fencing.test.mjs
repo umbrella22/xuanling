@@ -123,7 +123,16 @@ test('concurrent processes taking over one stale lease produce exactly one owner
     plantLease(file, runtime, { ownerId: 'crashed', pid: DEAD_PID, ageMs: 3_600_000 })
     const startAt = Date.now() + 1_500
     const results = await Promise.all(
-      Array.from({ length: 3 }, () => run(process.execPath, ['--experimental-transform-types', '--no-warnings', child, runtime, String(startAt)]))
+      Array.from({ length: 3 }, () =>
+        run(process.execPath, [
+          '--import',
+          new URL('../../scripts/test-tsx-register.mjs', import.meta.url).href,
+          '--no-warnings',
+          child,
+          runtime,
+          String(startAt)
+        ])
+      )
     )
     const lines = results.map(result => result.stdout.trim())
     const winners = lines.filter(line => line.startsWith('OK '))

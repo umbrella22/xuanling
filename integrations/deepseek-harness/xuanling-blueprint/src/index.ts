@@ -137,7 +137,7 @@ export * from './teamstage/index.ts'
 
 /** Build metadata surfaced through `ping` for install diagnostics. */
 export const PLUGIN_NAME = '@xuanling-rs/xuanling-dsh-blueprint'
-export const PLUGIN_VERSION = '0.12.0'
+export const PLUGIN_VERSION = '0.13.0'
 const DEFAULT_MAX_QUEUED_TOOL_RUNS = 8
 
 export interface PingValue {
@@ -748,9 +748,6 @@ export class BlueprintService extends TypertRemoteService {
     throw new RemoteError('blueprint/definition-not-found', 'definition not found', { blueprintId })
   }
 
-  private hostWorkspaceRoot: string | undefined
-  private resolvingWorkspace: Promise<void> | undefined
-
   /** Root of the library selected for this logical request. */
   private currentLibraryRoot(): string | undefined {
     const selected = CALLER_LIBRARY.getStore()
@@ -765,7 +762,6 @@ export class BlueprintService extends TypertRemoteService {
     if (configured !== undefined) return resolve(configured.root, '.xuanling', 'workflows')
     const caller = CALLER_WORKSPACE.getStore()
     if (caller !== undefined) return resolve(caller, '.xuanling', 'workflows')
-    if (this.hostWorkspaceRoot !== undefined) return resolve(this.hostWorkspaceRoot, '.xuanling', 'workflows')
     return this.libraries.globalRoot()
   }
 
@@ -781,24 +777,11 @@ export class BlueprintService extends TypertRemoteService {
    */
   private sessionWorkspaceRoot(sessionId: string | undefined, cwd?: string): string | undefined {
     if (this.config?.workspaceRoot !== undefined || this.ctx === undefined) return undefined
-    let workspaces: Array<{ path: string; sessionIds?: readonly string[] }> | undefined
-    try {
-      workspaces = (
-        this.ctx.get('workspaceRegistry' as never) as unknown as { list(): Array<{ path: string; sessionIds?: readonly string[] }> } | undefined
-      )?.list()
-    } catch {
-      return undefined
-    }
-    if (!workspaces?.length) return undefined
+    const workspaces = workspaceEntries(this.ctx)
+    if (!workspaces.length) return undefined
     if (sessionId !== undefined) {
-      // Entries come from a duck-typed registry boundary: validate the two
-      // fields used here so a malformed or older record cannot throw out of
-      // every conversation tool.
-      const owner = workspaces.find(
-        workspace =>
-          typeof workspace.path === 'string' && isAbsolute(workspace.path) && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)
-      )
-      if (owner) return resolve(owner.path)
+      const owner = workspaces.find(workspace => workspace.sessionIds.includes(sessionId))
+      if (owner) return owner.path
       if (cwd === undefined) {
         try {
           const live = (
@@ -828,36 +811,6 @@ export class BlueprintService extends TypertRemoteService {
     if (CALLER_WORKSPACE.getStore() !== undefined) return await scopedAction()
     const root = this.sessionWorkspaceRoot(sessionId, cwd)
     return root === undefined ? await scopedAction() : await CALLER_WORKSPACE.run(root, scopedAction)
-  }
-
-  /** Resolve the Host default Workspace lazily. Unlike the old
-   * `ensureWorkspace`, an absent default is not an error: document operations
-   * fall back to the profile-global library, while execution requires an
-   * explicit target. */
-  private async resolveHostWorkspace(): Promise<string | undefined> {
-    if (this.hostWorkspaceRoot !== undefined) return this.hostWorkspaceRoot
-    const controller = this.ctx.get('workspaceController' as never) as unknown as
-      | {
-          initializeDefault(signal: AbortSignal): Promise<{ workspace: { path: string } } | undefined>
-        }
-      | undefined
-    this.resolvingWorkspace ??= (async () => {
-      try {
-        const value = await controller?.initializeDefault(new AbortController().signal)
-        if (value?.workspace.path && isAbsolute(value.workspace.path)) this.hostWorkspaceRoot = resolve(value.workspace.path)
-        if (this.hostWorkspaceRoot === undefined) {
-          const registry = this.ctx.get('workspaceRegistry' as never) as unknown as { list(): Array<{ path: string }> } | undefined
-          const workspaces = registry?.list()
-          if (workspaces?.length === 1 && isAbsolute(workspaces[0]!.path)) this.hostWorkspaceRoot = resolve(workspaces[0]!.path)
-        }
-      } catch {
-        // Dependency details may contain machine paths. Expose only capability state.
-      }
-    })().finally(() => {
-      this.resolvingWorkspace = undefined
-    })
-    await this.resolvingWorkspace
-    return this.hostWorkspaceRoot
   }
 
   private templateStore(): BlueprintTemplateStore {
@@ -1177,12 +1130,6 @@ export class BlueprintService extends TypertRemoteService {
       return await CALLER_LIBRARY.run({ kind: 'workspace', workspaceId: target.workspaceId }, () => CALLER_WORKSPACE.run(target.root, action))
     }
     return await this.withSessionWorkspace(args.sessionId, action, cwd)
-  }
-
-  /** In-process compatibility seam for existing document queue fixtures. The
-   * queue implementation itself remains owned by BlueprintDocumentLibrary. */
-  private withDocument<T>(root: string, action: () => T | Promise<T>, mutation = false): Promise<T> {
-    return this.documents.withDocument(root, action, mutation)
   }
 
   private documentFailure(blueprintId: string, operation: string, error: unknown): RemoteError {

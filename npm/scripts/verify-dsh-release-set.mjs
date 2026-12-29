@@ -65,6 +65,8 @@ for (const { id, packageName } of BUNDLES) {
     assert.equal(packageJson.private, false);
     assert.equal(packageJson.license, "MIT");
     assert.equal(packageJson.dsh?.bundle?.patch, "./cordis.patch.yml");
+    assert.equal(packageJson.engines?.dsh, "^0.4.0-rc.1", `${packageName}: DSH release line`);
+    assert.equal(packageJson.engines?.node, "^24.22.3 || >=26.13.1", `${packageName}: Node release line`);
     assert.equal(packageJson.publishConfig?.access, "public");
     assert.equal(packageJson.publishConfig?.provenance, true);
     assert.equal(packageJson.publishConfig?.registry, "https://registry.npmjs.org");

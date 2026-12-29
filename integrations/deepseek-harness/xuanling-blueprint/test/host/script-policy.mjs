@@ -1,9 +1,9 @@
+import { fixtureTools, dispatchTool } from '../runtime-contracts/dsh-fixture.mjs'
 // Shared by source node:test and the built security/probe gate. These cases
 // dispatch the registered production body through REAL DSH ToolRuntime.
 // No provider, user profile, keys, network or throwing fake execute is used.
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch } from 'node:fs'
 import { getEventListeners } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -65,7 +65,7 @@ async function fixture(adapter, run, { guard, hostTimeout = false } = {}) {
       return () => {}
     }
   })
-  const tools = new ToolRuntime(ctx)
+  const tools = fixtureTools(ctx)
   const registrations = []
   const executions = []
   const pending = []
@@ -90,7 +90,7 @@ async function fixture(adapter, run, { guard, hostTimeout = false } = {}) {
     controllers.push(controller)
     const input = { name: registered.name, arguments: args, callId: `policy-${executions.length}`, signal: controller.signal }
     executions.push(input)
-    const promise = tools.execute(input)
+    const promise = dispatchTool(tools, input)
     pending.push(promise)
     return promise
   }

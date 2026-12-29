@@ -392,6 +392,7 @@ fn plan_edits(
                 "file_index": file_index,
                 "edit_index": edit_index,
                 "matches": count,
+                "locations": super::write::match_locations(&working_copy, &edit.old),
             })));
         }
         let replaced = if edit.replace_all { count } else { 1 };

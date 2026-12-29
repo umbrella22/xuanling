@@ -25,9 +25,7 @@ export function teamDriverCapability(ctx: Context, node: GraphNode, configured: 
   } catch {
     return 'teamstage-executor-unavailable'
   }
-  const subagents = ctx.get('subagents') as
-    | { getProvider?(name: string): { prepareContinuable?: unknown; inheritsParentContext?: unknown } | undefined }
-    | undefined
+  const subagents = ctx.get('subagents') as { getProvider?(name: string): { continuable?: boolean; inheritsParentContext?: unknown } | undefined } | undefined
   const sessions = ctx.get('sessions') as { get?: unknown; flush?: unknown } | undefined
   const tools = ctx.get('tools')
   if (
@@ -44,12 +42,11 @@ export function teamDriverCapability(ctx: Context, node: GraphNode, configured: 
   for (const member of node.teamStage.members) {
     const providerName = configured[member.context] ?? (member.context === 'fresh' ? 'spawn' : 'fork')
     const provider = subagents.getProvider(providerName)
-    if (typeof provider?.prepareContinuable !== 'function' || provider.inheritsParentContext !== (member.context === 'fork'))
-      return 'teamstage-provider-unavailable'
+    if (provider?.continuable !== true || provider.inheritsParentContext !== (member.context === 'fork')) return 'teamstage-provider-unavailable'
   }
   // Native Team tools are agent-local. Public preflight has no identity and
   // cannot decide this from the host-global view; admission rechecks exactly.
-  if (source !== undefined && TEAM_MEMBER_TOOLS.some(name => !tools.get(name, source))) return 'teamstage-tools-unavailable'
+  if (source !== undefined && TEAM_MEMBER_TOOLS.some(name => !tools.getRegistration(name, source))) return 'teamstage-tools-unavailable'
   return undefined
 }
 

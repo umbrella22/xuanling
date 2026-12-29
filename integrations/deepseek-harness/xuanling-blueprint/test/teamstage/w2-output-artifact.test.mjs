@@ -495,8 +495,8 @@ for (const backend of ['directory']) {
   test(`W2.7.2 ${backend}: reservations retain logical names and opaque policy IDs across accepted replay`, async t => {
     const h = await fixture(t, backend)
     for (const r of h.reservations) {
-      assert.match(r.nativeName, /^bp-[a-f0-9-]{36}$/)
-      assert.ok(r.nativeName.length <= 64)
+      assert.match(r.nativeName, /^bp-[a-f0-9]{28}$/)
+      assert.ok(r.nativeName.length <= 32)
       assert.notEqual(r.memberId, `session-${r.logicalName}`)
       assert.equal(r.runId, h.runId)
       assert.equal(r.stageId, 'work')

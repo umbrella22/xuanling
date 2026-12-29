@@ -81,7 +81,8 @@ jobs:
         run: python scripts/harness-bridge/verify-fixtures.py
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
+      - run: npm install --global npm@12.2.3
       - name: Build adapter test executables
         run: cargo build -p xuanling-harness-bridge --bins
       - name: Install local DSH adapter dependencies

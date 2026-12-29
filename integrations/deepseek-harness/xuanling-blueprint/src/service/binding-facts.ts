@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { ToolsService } from '@deepseek-ai/dsh-tools'
 import type { ModelSelection } from '../definition/types.ts'
 
 /** Admission and Attempt binding facts share one canonical digest vocabulary. */
@@ -55,28 +56,20 @@ export function bindingDigest(value: unknown): string {
  * node. Tool names alone miss an in-place schema change, while this summary
  * remains limited to registry metadata and never carries invocation data. */
 export function toolsetBindingDigest(ctx: { get(service: string): unknown }, names: string[]): string {
-  let schemas: Array<{ name: string }> = []
+  const selected = [...new Set(names)].sort()
   try {
-    const tools = ctx.get('tools') as { schemas?: () => unknown } | undefined
-    const available = typeof tools?.schemas === 'function' ? tools.schemas() : []
-    if (Array.isArray(available)) {
-      const selected = new Set(names)
-      schemas = available.filter(
-        (value): value is { name: string } =>
-          value !== null &&
-          typeof value === 'object' &&
-          typeof (value as { name?: unknown }).name === 'string' &&
-          selected.has((value as { name: string }).name)
-      )
-    }
+    const tools = ctx.get('tools') as Pick<ToolsService, 'getRegistration'> | undefined
+    // The root of a PTC scope lists only run_code. Resolve the already selected
+    // business names instead of digesting its model-facing root declarations.
+    const schemas = selected.flatMap(name => {
+      const tool = tools?.getRegistration(name)
+      if (!tool) return []
+      return [{ name: tool.name, description: tool.description, parameters: tool.parameters }]
+    })
+    return bindingDigest(schemas)
   } catch {
-    // An unreadable registry must not digest like "no tools selected": keep
-    // it a distinct, stable fact so admission and Attempt compare like with like.
-    return bindingDigest({ registry: 'unavailable', names: [...new Set(names)].sort() })
+    return bindingDigest({ registry: 'unavailable', names: selected })
   }
-  // Registry order reflects plugin load order, not the binding; order by
-  // tool name so a reordered but otherwise identical registry is no drift.
-  return bindingDigest([...schemas].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)))
 }
 
 /** Build per-node digests and a redacted summary. Contents never cross this boundary. */

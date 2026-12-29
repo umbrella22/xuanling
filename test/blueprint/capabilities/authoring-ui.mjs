@@ -17,7 +17,7 @@ import { verifyArchiveDownload } from './comfy-interactions-ui.mjs'
 
 if (process.argv.includes('--help')) {
   console.log(
-    'node --experimental-transform-types test/blueprint/capabilities/authoring-ui.mjs --report-dir <fresh absolute directory>\nInstalls current artifact in an isolated DSH profile; tests JSON editor, current exports, deletion and restart. No provider calls.'
+    'node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/authoring-ui.mjs --report-dir <fresh absolute directory>\nInstalls current artifact in an isolated DSH profile; tests JSON editor, current exports, deletion and restart. No provider calls.'
   )
   process.exit(0)
 }

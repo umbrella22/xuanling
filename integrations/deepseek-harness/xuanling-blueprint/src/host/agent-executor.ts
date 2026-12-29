@@ -80,8 +80,7 @@ interface AgentHandle {
   dispose(): Promise<void>
 }
 interface AgentRegistryLike {
-  create?(options: Record<string, unknown>): Promise<AgentHandle>
-  createAgent?(ownerCtx: unknown, options: Record<string, unknown>): Promise<AgentHandle>
+  create(options: Record<string, unknown>): Promise<AgentHandle>
 }
 export class AgentCompositionUnsupportedError extends Error {
   override readonly name = 'AgentCompositionUnsupportedError'
@@ -184,7 +183,7 @@ export class BlueprintAgentExecutor {
       if (spec.interaction === 'managed') {
         agentCtx.systemPrompt.section({
           name: 'blueprint-managed-node',
-          order: agentCtx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+          order: agentCtx.systemPrompt.getSectionOrder('TOOL_REPORT'),
           text: 'You are executing one fixed Blueprint node. Its responsibility, tool set and output contract are fixed for this Run. Human messages can clarify this work and adjust its emphasis; they cannot replace the node, change the graph or start a separate workflow. You may reply normally to discuss or request clarification; that leaves this node open. Call structured_output only when this node is complete. For a text result, submit the final content in its text field.'
         })
         agentCtx.on('agent/status', ({ agent }) => {
@@ -297,13 +296,7 @@ export class BlueprintAgentExecutor {
             options.meta.agentPreset = presetId
             signal.throwIfAborted()
           }
-          const created = this.registry.create
-            ? await this.registry.create(options)
-            : this.registry.createAgent
-              ? await this.registry.createAgent(this.ownerCtx, options)
-              : (() => {
-                  throw new AgentCompositionUnsupportedError('missing factory')
-                })()
+          const created = await this.registry.create(options)
           if (disposePreset === undefined) return created
           const release = disposePreset
           return {

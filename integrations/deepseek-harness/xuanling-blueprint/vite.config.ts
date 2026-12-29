@@ -52,7 +52,7 @@ export default defineConfig({
       define: { 'process.env.NODE_ENV': JSON.stringify('production') },
       // Zustand reads import.meta.env only for development diagnostics. The
       // browser CJS closure has no import.meta; fold that branch at transform time.
-      inputOptions: { transform: { define: { 'import.meta': '{}' } } },
+      inputOptions: { platform: 'browser', transform: { define: { 'import.meta': '{}' } } },
       suppressWarnings: [/MODULE_LEVEL_DIRECTIVE/],
       // CJS is intentional: DSH's browser ModuleLoader consumes this closure.
       checks: { legacyCjs: false },

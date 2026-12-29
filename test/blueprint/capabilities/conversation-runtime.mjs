@@ -1,3 +1,4 @@
+import { installedPnpmBinary } from './pnpm-binary.mjs'
 import { supportsDshVersion } from './dsh-version.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -66,7 +67,6 @@ export function pnpmExecutableProvenance(path) {
     ensure((lstatSync(path).mode & 0o111) !== 0, 'HOST_PNPM_EXECUTABLE_INVALID')
     return { path, sha256: sha, runner: 'direct' }
   }
-  ensure(/\.(?:c|m)?js$/.test(path), 'HOST_PNPM_EXECUTABLE_INVALID')
   let packageRoot = dirname(path)
   while (!existsSync(join(packageRoot, 'package.json')) && dirname(packageRoot) !== packageRoot) packageRoot = dirname(packageRoot)
   const manifestPath = join(packageRoot, 'package.json')
@@ -86,15 +86,14 @@ export function pnpmExecutableProvenance(path) {
   const entry = resolve(packageRoot, manifest.bin.pnpm)
   ensure(confined(packageRoot, entry), 'HOST_PNPM_EXECUTABLE_INVALID')
   assertPhysicalPath(entry)
-  // pnpm 11 ships an older-Corepack CJS entry delegating to its declared ESM bin.
-  const compatibilityEntry =
-    manifest.name === 'pnpm' &&
-    path === join(dirname(entry), 'pnpm.cjs') &&
-    entry === join(dirname(path), 'pnpm.mjs') &&
-    bytes.toString('utf8').includes("import('./pnpm.mjs')")
-  ensure(path === entry || compatibilityEntry, 'HOST_PNPM_EXECUTABLE_INVALID')
-  const related = [manifestPath, ...(entry === path ? [] : [entry])]
-  for (const name of manifest.name === 'pnpm' ? ['dist/pnpm.cjs', 'dist/pnpm.mjs'] : ['dist/lib/corepack.cjs']) {
+  if (manifest.name === 'pnpm' && path === entry && manifest.bin.pnpm === 'pnpm') {
+    const binary = installedPnpmBinary(packageRoot)
+    ensure(binary !== entry, 'HOST_PNPM_EXECUTABLE_INVALID')
+    return pnpmExecutableProvenance(binary)
+  }
+  ensure(path === entry && /[.](?:c|m)?js$/.test(path), 'HOST_PNPM_EXECUTABLE_INVALID')
+  const related = [manifestPath]
+  for (const name of manifest.name === 'pnpm' ? ['dist/pnpm.mjs'] : ['dist/lib/corepack.cjs']) {
     const file = join(packageRoot, name)
     if (existsSync(file)) related.push(file)
   }
@@ -234,7 +233,9 @@ export async function prepareProfile(options, fixture, tempRoot, steps) {
     const packed = execute('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', tempRoot], env, PLUGIN, steps, 'pack', 300000)
     let filename
     try {
-      filename = JSON.parse(packed.stdout)?.[0]?.filename
+      const packages = Object.values(JSON.parse(packed.stdout))
+      if (packages.length !== 1 || packages[0].name !== PACKAGE) throw new Error('HOST_PACK_INVALID')
+      filename = packages[0].filename
     } catch {
       ensure(false, 'HOST_PACK_INVALID')
     }
@@ -289,6 +290,7 @@ export async function prepareProfile(options, fixture, tempRoot, steps) {
     'hmr'
   ]
   const patches = disabled.map(id => `- id: ${id}\n  disabled: true`)
+  if (options.team === true) patches.push('- id: agent-team\n  config:\n    defaultEnabled: true')
   if (options.mode === 'live') {
     Object.assign(env, {
       BP_CONVERSATION_CREDENTIAL_CHILD: '1',
@@ -402,7 +404,7 @@ export const PUBLIC_METHODS = Object.freeze([
   'session/selectModel',
   'session/prompt',
   'session/list',
-  'session/page',
+  'session/events',
   'session/projections'
 ])
 export function makeGateway(authUrl, rpc, mode, hostInstance = 1) {

@@ -1,3 +1,4 @@
+import { fixtureTools, fixtureSession } from '../runtime-contracts/dsh-fixture.mjs'
 /** W3 configured-ID/document-CAS source regressions. Isolated fixtures, no profile/key/build. */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -8,8 +9,7 @@ import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { readZip, writeZip } from '../../src/portability/zip.ts'
 import { BlueprintService } from '../../src/index.ts'
 import { TYPERT } from '../../src/typert.host.ts'
@@ -45,7 +45,7 @@ async function fixture(t, { missing = false, empty = false, host } = {}) {
       return () => {}
     }
   })
-  new ToolRuntime(ctx, { mode: 'native' })
+  fixtureTools(ctx)
   if (host) {
     host.attach(ctx)
     ctx.provide('agents', host.registry)
@@ -243,12 +243,7 @@ function hostRegistry(onDispatch = call => call.finish({ kind: 'completed' }, 'R
       async create(options) {
         options.signal?.throwIfAborted()
         const id = SessionId(options.sessionId)
-        const session = Session.create(
-          id,
-          options.seed,
-          { version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(), isSeeded: false, ...options.meta },
-          options.inheritedEventCount
-        )
+        const session = await fixtureSession(parentCtx, id, options.meta)
         let running = false
         const idle = Promise.withResolvers()
         const call = {
@@ -343,7 +338,7 @@ test('document queue: physical root aliases serialize facade saves and rejected 
     release = deferred()
   // Hold the real production queue across an async boundary; facade save must
   // join it even after the same configured ID changes to a physical-root alias.
-  const held = h.service.withDocument(h.rootDir, async () => {
+  const held = h.service.documents.withDocument(h.rootDir, async () => {
     entered.resolve()
     await release.promise
   })
@@ -379,7 +374,7 @@ test('document queue: physical root aliases serialize facade saves and rejected 
   const failedEntered = deferred(),
     failRelease = deferred()
   const failure = new Error('isolated queue action rejected')
-  const rejected = h.service.withDocument(alias, async () => {
+  const rejected = h.service.documents.withDocument(alias, async () => {
     failedEntered.resolve()
     await failRelease.promise
     throw failure
@@ -417,7 +412,7 @@ test('document library drain: actual service disposal waits for an entered libra
     release = deferred(),
     events = []
   const marker = join(h.rootDir, 'drain-result.txt')
-  const mutation = h.service.withDocument(
+  const mutation = h.service.documents.withDocument(
     h.rootDir,
     async () => {
       events.push('mutation-entered')

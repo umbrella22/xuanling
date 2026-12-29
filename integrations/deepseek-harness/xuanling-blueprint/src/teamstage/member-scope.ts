@@ -54,16 +54,17 @@ export function installTeamMemberScope(
   const observer = options.observerContext
   const tools = ctx.tools
   const removers: Array<() => void> = []
-  const forbidden = new Set(['spawn_teammate', 'team_task_create', 'interrupt_agent', 'blueprint_start'])
+  const forbidden = new Set(['subagent', 'subagent_fork', 'team_task_create', 'interrupt_agent', 'blueprint_start'])
   const businessNames = options.effectiveToolNames.filter(
     name => !forbidden.has(name) && !TEAM_MEMBER_TOOLS.includes(name as (typeof TEAM_MEMBER_TOOLS)[number])
   )
   const names = new Set([...businessNames, ...TEAM_MEMBER_TOOLS])
   // Policy remains child-owned for its whole continuation lifetime. Disposal
   // below only removes observers; it must never widen a surviving child.
-  // DSH restrict names the global inherited business layer. Local Team tools
-  // remain local registrations and are constrained by the guard below.
-  tools.restrict({ allow: [...businessNames] })
+  // Root registrations may be dynamically enabled at subagent/start, after
+  // this setup. Include only inherited names; local tools still pass the guard.
+  const inherited = TEAM_MEMBER_TOOLS.filter(name => tools.getRegistration(name) !== undefined)
+  tools.restrict({ allow: [...businessNames, ...inherited] })
   const denials = new Set<string>()
   tools.guard(exec => {
     const args = exec.arguments as Record<string, unknown> | null
@@ -71,12 +72,18 @@ export function installTeamMemberScope(
     if (exec.name === 'team_task_get' || exec.name === 'team_task_update') allowed &&= args?.task_id === options.taskId
     if (exec.name === 'team_task_update') allowed &&= options.primary && (args?.action === 'claim' || args?.action === 'complete')
     if (exec.name === 'send_message')
-      allowed &&= args?.target === 'lead' || (args?.target !== options.nativeName && options.nativeNames.includes(args?.target as string))
+      allowed &&= args?.agent === 'lead' || (args?.agent !== options.nativeName && options.nativeNames.includes(args?.agent as string))
     if (allowed) return undefined
     denials.add('teamstage-tool-not-permitted')
     return 'blueprint Team member tool permission denied'
   })
   const structured = attachStructuredRuntime(ctx, options.schema)
+  // Verify the effective Team registrations before each turn (including cold
+  // activation), once the subagent has entered its runtime tree.
+  ctx.on('agent/pre-step', async (request, next) => {
+    if (request.agent === agent && TEAM_MEMBER_TOOLS.some(name => !tools.getRegistration(name, agent))) throw new TeamDriverError('teamstage-tools-unavailable')
+    return await next()
+  })
   const startLogSeq = agent.session.seq
   let turn: { id: number; start: number } | undefined
   let end: { id: number; seq: number; kind: string; at: number } | undefined
@@ -196,7 +203,7 @@ export function installTeamMemberScope(
       ({ agent: created }) => {
         if (created.id === agent.id) invalidated = true
       },
-      true
+      { prepend: true }
     )
   )
   removers.push(
@@ -266,7 +273,8 @@ export function installTeamMemberScope(
       if (exec.name === STRUCTURED_OUTPUT_TOOL && !result.isError && turn && exec.parent !== undefined) nested = { exec, turnId: turn.id }
       const captured = structured.captured()
       if (!captured || candidate || result.isError || !turn) return
-      const actual = exec.name === STRUCTURED_OUTPUT_TOOL && exec.parent === undefined ? exec : nested?.exec.parent === exec.token ? nested.exec : undefined
+      const actual =
+        exec.name === STRUCTURED_OUTPUT_TOOL && exec.parent === undefined ? exec : nested?.exec.parent?.token === exec.token ? nested.exec : undefined
       if (!actual) return
       invalid = false
       candidate = { callId: actual.callId, rootCallId: actual.rootCallId, turnId: nested?.turnId ?? turn.id, value: captured.value }

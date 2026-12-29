@@ -31,18 +31,7 @@ test('W2.7.3 red: cancelRun settles the source Team through owned drain and task
   const calls = { interrupts: [], drains: [], taskUpdates: [] }
   const task = { id: 'task-owned', revision: 7, status: 'in_progress' }
   const team = {
-    membership(agent) {
-      return { root: agent, id: 'team-owned', role: 'lead', name: 'lead' }
-    },
-    listMembers() {
-      return members.map(member => ({ id: member.sessionId, name: member.name, role: 'teammate', status: member.status }))
-    },
-    spawnTeammate() {
-      return Promise.reject(new Error('unused'))
-    },
-    sendMessage() {
-      return Promise.reject(new Error('unused'))
-    },
+    isEnabled: agent => agent === lead,
     createTask() {
       return Promise.reject(new Error('unused'))
     },
@@ -60,23 +49,39 @@ test('W2.7.3 red: cancelRun settles the source Team through owned drain and task
       task.revision++
       task.status = 'deleted'
       return Promise.resolve(structuredClone(task))
-    },
-    waitForChange() {
-      return Promise.resolve({ timedOut: true })
-    },
-    interrupt(_agent, name) {
-      calls.interrupts.push(name)
-      return { previousStatus: 'running' }
+    }
+  }
+  const member = members[0]
+  const child = {
+    id: member.sessionId,
+    session: { header: { parentSession: lead.id } },
+    async whenIdle() {
+      calls.drains.push([member.sessionId])
+      member.status = 'inactive'
     }
   }
   const subagents = {
-    drainChildren(_agent, childIds) {
-      calls.drains.push([...childIds])
-      return Promise.resolve()
+    rootOf: () => lead,
+    listDescendants: async parentId => [
+      {
+        id: member.sessionId,
+        kind: 'child',
+        mode: 'continuable',
+        parentId,
+        depth: 1,
+        path: member.name,
+        activity: member.status
+      }
+    ],
+    interrupt(id, authority) {
+      assert.equal(id, member.sessionId)
+      assert.equal(authority.kind, 'ancestor')
+      assert.equal(authority.agent, lead)
+      calls.interrupts.push(member.name)
     }
   }
   const values = new Map([
-    ['agents', { get: id => (id === lead.id ? lead : undefined) }],
+    ['agents', { get: id => (id === lead.id ? lead : id === child.id ? child : undefined) }],
     ['agentTeams', team],
     ['subagents', subagents]
   ])
@@ -108,7 +113,7 @@ test('W2.7.3 red: cancelRun settles the source Team through owned drain and task
     )
     await store.bindTeamStage(runId, {
       stageId: 'stage-owned',
-      teamId: 'team-owned',
+      teamId: lead.id,
       leadSessionId: lead.id,
       taskSpecificationFingerprint: digest('task')
     })

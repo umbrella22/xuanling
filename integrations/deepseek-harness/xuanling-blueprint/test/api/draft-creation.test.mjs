@@ -1,3 +1,4 @@
+import { fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, symlinkSync, mkdirSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -5,7 +6,6 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 import { BlueprintWorkspace, newDraftKey } from '../../src/client/features/authoring/logic/workspace/workspace-controller.ts'
 import { BLUEPRINT_INVOCATIONS } from '../../src/typert-descriptors.ts'
@@ -25,7 +25,7 @@ async function fixture(t) {
         return () => {}
       }
     })
-    new ToolRuntime(ctx, { mode: 'native' })
+    fixtureTools(ctx)
     await ctx.plugin(BlueprintService, { workspaceRoot: root, runtimeRoot: join(root, '.xuanling') })
     fibers.push(ctx)
     return ctx.blueprint

@@ -193,7 +193,7 @@ pub fn read_text(
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .map_err(|e| map_io_error(&e, "fs.read_text", &path))?;
-    let content = String::from_utf8(bytes.clone()).map_err(|_| {
+    let content = String::from_utf8(bytes).map_err(|_| {
         ToolError::new(
             ToolErrorCode::InvalidUtf8,
             "fs.read_text",
@@ -206,19 +206,19 @@ pub fn read_text(
     let total_lines = content.lines().count() as u64;
 
     let sha256 = if req.include_sha256 || req.known_sha256.is_some() {
-        Some(sha256_hex(&bytes))
+        Some(sha256_hex(content.as_bytes()))
     } else {
         None
     };
 
     Ok(FsReadTextResult {
-        content: Some(project_complete_text(&content, &req.format, 1)),
+        content: Some(project_complete_text(content, &req.format, 1)),
         not_modified: false,
         total_lines,
         start_line: None,
         end_line: None,
         newline_style,
-        sha256: sha256.clone(),
+        sha256,
         returned_bytes: None,
         returned_source_bytes: None,
         returned_chars: None,
@@ -236,11 +236,47 @@ fn read_text_line_range(
     req: &FsReadTextRequest,
     whole_file_bytes: u64,
 ) -> Result<FsReadTextResult, ToolError> {
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
-        .map_err(|e| map_io_error(&e, "fs.read_text", &path))?;
-    let resume_preimage = req.resume.as_ref().map(|_| sha256_hex(&bytes));
-    if let (Some(resume), Some(actual)) = (&req.resume, &resume_preimage)
+    let first = req.start_line.unwrap_or(1).max(1);
+    let last = req.end_line.unwrap_or(u32::MAX);
+    let resume_offset = req.resume.as_ref().map_or(0, |token| token.offset_bytes);
+    // As in the whole-file bounded path, retain at most three extra bytes so
+    // a budget cutting a UTF-8 scalar can report the minimum required size.
+    let capacity = req.max_bytes.unwrap_or(u64::MAX).saturating_add(3);
+    let mut window = Vec::new();
+    let mut source = Newlines::default();
+    let mut selected = Newlines::default();
+    let mut range_start = 0_u64;
+    let mut range_end = 0_u64;
+    let mut absolute_line = 1_u64;
+    let mut position = 0_u64;
+    let hash = req.include_sha256
+        || req.known_sha256.is_some()
+        || req.max_bytes.is_some()
+        || req.resume.is_some();
+    // The body, range offsets and digest all describe the same bytes. Never
+    // seek back to materialize a range after computing its preimage.
+    let scan = scan_text_stream(file, &path, hash, |chunk| {
+        for &byte in chunk {
+            let line = source.push(byte);
+            if line < u64::from(first) {
+                range_start = position + 1;
+            } else if line <= u64::from(last) {
+                range_end = position + 1;
+                selected.push(byte);
+                if position >= resume_offset && (window.len() as u64) < capacity {
+                    window.push(byte);
+                }
+            }
+            // Numbered display is LF-based, including when a CR-only source
+            // terminator is treated as a separate logical range boundary.
+            if byte == b'\n' && position < resume_offset.max(range_start) {
+                absolute_line += 1;
+            }
+            position += 1;
+        }
+    })?;
+    let sha256 = scan.sha256;
+    if let (Some(resume), Some(actual)) = (&req.resume, &sha256)
         && resume.preimage_sha256 != *actual
     {
         return Err(ToolError::new(
@@ -255,18 +291,34 @@ fn read_text_line_range(
             "actual_sha256": actual,
         })));
     }
-    let content = String::from_utf8(bytes.clone()).map_err(|_| {
-        ToolError::new(
+    if scan.utf8_error.is_some() {
+        return Err(ToolError::new(
             ToolErrorCode::InvalidUtf8,
             "fs.read_text",
             "file content is not valid UTF-8",
         )
+        .with_path(path.to_string_lossy()));
+    }
+    if last > 0 && last < first {
+        return Err(ToolError::new(
+            ToolErrorCode::InvalidInput,
+            "fs.read_text",
+            "end_line must be greater than or equal to start_line",
+        )
         .with_path(path.to_string_lossy())
-    })?;
-    let spans = line_spans(&content);
-    let total_lines = spans.len() as u64;
-    let (line_range, range_start, range_end) =
-        resolve_line_range(&spans, req.start_line, req.end_line, &path)?;
+        .with_details(serde_json::json!({"reason": "line_range_invalid"})));
+    }
+    let total_lines = source.logical_lines();
+    let available = u32::try_from(total_lines).unwrap_or(u32::MAX);
+    let line_range = TextLineRange {
+        start_line: first,
+        end_line: if first > available {
+            available
+        } else {
+            last.min(available)
+        },
+    };
+    let range_end = range_end.max(range_start);
     let start_line = Some(line_range.start_line);
     let end_line = Some(line_range.end_line);
     if let Some(resume) = &req.resume
@@ -285,9 +337,8 @@ fn read_text_line_range(
     let offset = req
         .resume
         .as_ref()
-        .map(|resume| resume.offset_bytes)
-        .unwrap_or(range_start as u64);
-    if offset < range_start as u64 || offset > range_end as u64 {
+        .map_or(range_start, |resume| resume.offset_bytes);
+    if offset < range_start || offset > range_end {
         return Err(ToolError::new(
             ToolErrorCode::InvalidInput,
             "fs.read_text",
@@ -295,15 +346,9 @@ fn read_text_line_range(
         )
         .with_path(path.to_string_lossy()));
     }
-    let offset_usize = usize::try_from(offset).map_err(|_| {
-        ToolError::new(
-            ToolErrorCode::InvalidInput,
-            "fs.read_text",
-            "resume offset cannot be represented on this platform",
-        )
-        .with_path(path.to_string_lossy())
-    })?;
-    if !content.is_char_boundary(offset_usize) {
+    // Invalid continuation positions are caller errors; malformed source
+    // bytes were checked above, including bytes outside the selected window.
+    if window.first().is_some_and(|byte| byte & 0xc0 == 0x80) {
         return Err(ToolError::new(
             ToolErrorCode::InvalidInput,
             "fs.read_text",
@@ -311,58 +356,51 @@ fn read_text_line_range(
         )
         .with_path(path.to_string_lossy()));
     }
-    let max_bytes = req.max_bytes;
-    let remaining = &content[offset_usize..range_end];
-    let absolute_line = absolute_line_at_offset(&content, offset_usize);
-    let (preview, truncated, returned_source_bytes) = match max_bytes {
-        Some(max_bytes) => {
-            let (preview, source_bytes) =
-                project_bounded_text(remaining, &req.format, absolute_line, max_bytes, &path)?;
-            // A zero-byte request is a metadata-only probe. It intentionally
-            // has no continuation token: the caller must issue a new window
-            // with a positive budget, so a token at the same offset cannot be
-            // replayed forever.
+    let valid_len = valid_utf8_prefix_len(&window, &path)?;
+    window.truncate(valid_len);
+    let mut remaining = String::from_utf8(window).expect("validated UTF-8 window");
+    let (preview, returned_source_bytes) = match req.max_bytes {
+        Some(budget) if req.format == TextReadFormat::Raw => {
+            let count = utf8_prefix_within_budget(&remaining, budget, &path)?;
+            remaining.truncate(count);
+            (remaining, count as u64)
+        }
+        Some(budget) => {
+            let (rendered, consumed) =
+                project_bounded_text(&remaining, &req.format, absolute_line, budget, &path)?;
+            (rendered, consumed as u64)
+        }
+        None => {
+            let consumed = remaining.len() as u64;
             (
-                preview,
-                max_bytes > 0 && source_bytes < remaining.len(),
-                source_bytes as u64,
+                project_complete_text(remaining, &req.format, absolute_line),
+                consumed,
             )
         }
-        None => (
-            project_complete_text(remaining, &req.format, absolute_line),
-            false,
-            remaining.len() as u64,
-        ),
     };
-    let sha256 = if req.include_sha256
-        || req.known_sha256.is_some()
-        || max_bytes.is_some()
-        || req.resume.is_some()
-    {
-        Some(resume_preimage.unwrap_or_else(|| sha256_hex(&bytes)))
-    } else {
-        None
-    };
+    let truncated = req.max_bytes.is_some_and(|budget| budget > 0)
+        && offset + returned_source_bytes < range_end;
+    let next_resume = truncated.then(|| TextResume {
+        offset_bytes: offset + returned_source_bytes,
+        preimage_sha256: sha256.clone().expect("bounded range reads have a hash"),
+        line_range: Some(line_range),
+    });
     Ok(FsReadTextResult {
-        newline_style: detect_newline_style(&content[range_start..range_end]),
+        newline_style: selected.style(),
         not_modified: false,
         total_lines,
         start_line,
         end_line,
-        returned_chars: max_bytes.map(|_| preview.chars().count() as u64),
-        total_bytes: max_bytes.map(|_| whole_file_bytes),
-        content: Some(preview.clone()),
-        sha256: sha256.clone(),
-        returned_bytes: max_bytes.map(|_| preview.len() as u64),
-        returned_source_bytes: max_bytes.map(|_| returned_source_bytes),
+        returned_chars: req.max_bytes.map(|_| preview.chars().count() as u64),
+        total_bytes: req.max_bytes.map(|_| whole_file_bytes),
+        returned_bytes: req.max_bytes.map(|_| preview.len() as u64),
+        returned_source_bytes: req.max_bytes.map(|_| returned_source_bytes),
+        content: Some(preview),
+        sha256,
         truncated,
-        next_resume: truncated.then(|| TextResume {
-            offset_bytes: offset + returned_source_bytes,
-            preimage_sha256: sha256.clone().expect("bounded range reads have a hash"),
-            line_range: Some(line_range),
-        }),
-        range_start_bytes: Some(range_start as u64),
-        range_end_bytes: Some(range_end as u64),
+        next_resume,
+        range_start_bytes: Some(range_start),
+        range_end_bytes: Some(range_end),
     })
 }
 
@@ -643,97 +681,127 @@ fn validate_known_sha256(
     .with_details(serde_json::json!({"reason": "known_sha256_invalid"})))
 }
 
-/// Scan text facts without retaining the whole file. This is used only when
-/// the caller asks for a conditional comparison or numbered projection.
+#[derive(Default)]
+struct Newlines {
+    last: Option<u8>,
+    crlf: u64,
+    lf: u64,
+    cr: u64,
+}
+
+impl Newlines {
+    /// The LF in CRLF belongs to the same logical line as the CR, even
+    /// when they arrive in separate chunks. A final CR already counts.
+    fn push(&mut self, byte: u8) -> u64 {
+        let mut line = self.crlf + self.lf + self.cr + 1;
+        match byte {
+            b'\n' if self.last == Some(b'\r') => {
+                self.cr -= 1;
+                self.crlf += 1;
+                line -= 1;
+            }
+            b'\n' => self.lf += 1,
+            b'\r' => self.cr += 1,
+            _ => {}
+        }
+        self.last = Some(byte);
+        line
+    }
+
+    fn logical_lines(&self) -> u64 {
+        self.crlf + self.lf + self.cr + u64::from(!matches!(self.last, None | Some(b'\r' | b'\n')))
+    }
+
+    fn style(&self) -> String {
+        newline_style_from_counts(self.crlf, self.lf, self.cr)
+    }
+}
+
+struct TextScan {
+    sha256: Option<String>,
+    // A changed resume preimage takes precedence over malformed replacement bytes.
+    utf8_error: Option<&'static str>,
+}
+
+/// Read each byte once, hashing the exact chunks passed to the window.
+/// Carry only the incomplete final scalar into the next UTF-8 check.
+fn scan_text_stream(
+    file: &mut std::fs::File,
+    path: &std::path::Path,
+    hash: bool,
+    mut visit: impl FnMut(&[u8]),
+) -> Result<TextScan, ToolError> {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = hash.then(Sha256::new);
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut carry = 0;
+    let mut utf8_error = None;
+    loop {
+        let n = match file.read(&mut buffer[carry..]) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result.map_err(|error| map_io_error(&error, "fs.read_text", path))?,
+        };
+        if n == 0 {
+            break;
+        }
+        let filled = carry + n;
+        let chunk = &buffer[carry..filled];
+        if let Some(hasher) = &mut hasher {
+            hasher.update(chunk);
+        }
+        if utf8_error.is_some() {
+            continue;
+        }
+        visit(chunk);
+        match std::str::from_utf8(&buffer[..filled]) {
+            Ok(_) => carry = 0,
+            Err(error) if error.error_len().is_none() => {
+                buffer.copy_within(error.valid_up_to()..filled, 0);
+                carry = filled - error.valid_up_to();
+            }
+            Err(_) => {
+                utf8_error = Some("file content is not valid UTF-8");
+                carry = 0;
+            }
+        }
+    }
+    if carry != 0 {
+        utf8_error = Some("file content ends with an incomplete UTF-8 sequence");
+    }
+    Ok(TextScan {
+        sha256: hasher.map(|digest| hex_lower(&digest.finalize())),
+        utf8_error,
+    })
+}
+
+/// Conditional and numbered whole-file reads count LF-delimited display lines.
 fn scan_text_facts(
     file: &mut std::fs::File,
     path: &std::path::Path,
 ) -> Result<TextFileFacts, ToolError> {
-    use sha2::{Digest, Sha256};
-
-    file.seek(SeekFrom::Start(0))
+    file.rewind()
         .map_err(|error| map_io_error(&error, "fs.read_text", path))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut utf8_tail = Vec::with_capacity(4);
-    let mut total_bytes = 0_u64;
-    let mut lf_count = 0_u64;
-    let mut last_byte = None;
-    let mut pending_cr = false;
-    let mut crlf = 0_u64;
-    let mut lf_only = 0_u64;
-    let mut cr_only = 0_u64;
-
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| map_io_error(&error, "fs.read_text", path))?;
-        if read == 0 {
-            break;
+    let mut source = Newlines::default();
+    let scan = scan_text_stream(file, path, true, |chunk| {
+        for &byte in chunk {
+            source.push(byte);
         }
-        let chunk = &buffer[..read];
-        hasher.update(chunk);
-        total_bytes += read as u64;
-        last_byte = chunk.last().copied();
-        lf_count += chunk.iter().filter(|byte| **byte == b'\n').count() as u64;
-
-        for byte in chunk {
-            if pending_cr {
-                if *byte == b'\n' {
-                    crlf += 1;
-                    pending_cr = false;
-                    continue;
-                }
-                cr_only += 1;
-                pending_cr = false;
-            }
-            match *byte {
-                b'\r' => pending_cr = true,
-                b'\n' => lf_only += 1,
-                _ => {}
-            }
-        }
-
-        utf8_tail.extend_from_slice(chunk);
-        match std::str::from_utf8(&utf8_tail) {
-            Ok(_) => utf8_tail.clear(),
-            Err(error) if error.error_len().is_none() => {
-                let tail = utf8_tail.split_off(error.valid_up_to());
-                utf8_tail = tail;
-            }
-            Err(_) => {
-                return Err(ToolError::new(
-                    ToolErrorCode::InvalidUtf8,
-                    "fs.read_text",
-                    "file content is not valid UTF-8",
-                )
-                .with_path(path.to_string_lossy()));
-            }
-        }
+    })?;
+    if let Some(message) = scan.utf8_error {
+        return Err(
+            ToolError::new(ToolErrorCode::InvalidUtf8, "fs.read_text", message)
+                .with_path(path.to_string_lossy()),
+        );
     }
-    if pending_cr {
-        cr_only += 1;
-    }
-    if !utf8_tail.is_empty() {
-        return Err(ToolError::new(
-            ToolErrorCode::InvalidUtf8,
-            "fs.read_text",
-            "file content ends with an incomplete UTF-8 sequence",
-        )
-        .with_path(path.to_string_lossy()));
-    }
-    file.seek(SeekFrom::Start(0))
+    file.rewind()
         .map_err(|error| map_io_error(&error, "fs.read_text", path))?;
-
-    let total_lines = if total_bytes == 0 {
-        0
-    } else {
-        lf_count + u64::from(last_byte != Some(b'\n'))
-    };
+    let total_lines =
+        source.crlf + source.lf + u64::from(!matches!(source.last, None | Some(b'\n')));
     Ok(TextFileFacts {
-        sha256: hex_lower(&hasher.finalize()),
+        sha256: scan.sha256.expect("whole-file facts include a digest"),
         total_lines,
-        newline_style: newline_style_from_counts(crlf, lf_only, cr_only),
+        newline_style: source.style(),
     })
 }
 
@@ -750,14 +818,6 @@ fn newline_style_from_counts(crlf: u64, lf_only: u64, cr_only: u64) -> String {
         "mixed"
     }
     .to_string()
-}
-
-fn absolute_line_at_offset(content: &str, offset: usize) -> u64 {
-    content.as_bytes()[..offset]
-        .iter()
-        .filter(|byte| **byte == b'\n')
-        .count() as u64
-        + 1
 }
 
 fn line_number_at_file_offset(
@@ -788,9 +848,9 @@ fn numbered_prefix(line: u64) -> String {
     format!("{line:>6}\t")
 }
 
-fn project_complete_text(raw: &str, format: &TextReadFormat, start_line: u64) -> String {
+fn project_complete_text(raw: String, format: &TextReadFormat, start_line: u64) -> String {
     if matches!(format, TextReadFormat::Raw) || raw.is_empty() {
-        return raw.to_string();
+        return raw;
     }
     let mut output = String::with_capacity(raw.len() + raw.lines().count() * 8);
     let mut line = start_line;
@@ -881,135 +941,11 @@ fn numbered_budget_error(path: &std::path::Path, minimum: usize) -> ToolError {
 
 /// `lf`, `crlf`, `cr`, `mixed`, or `none`.
 fn detect_newline_style(s: &str) -> String {
-    // Count standalone LF (not preceded by CR) and CRLF and standalone CR.
-    let bytes = s.as_bytes();
-    let mut crlf = 0usize;
-    let mut lf_only = 0usize;
-    let mut cr_only = 0usize;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\r' => {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                    crlf += 1;
-                    i += 2;
-                    continue;
-                }
-                cr_only += 1;
-            }
-            b'\n' => lf_only += 1,
-            _ => {}
-        }
-        i += 1;
+    let mut endings = Newlines::default();
+    for byte in s.bytes() {
+        endings.push(byte);
     }
-    if crlf == 0 && lf_only == 0 && cr_only == 0 {
-        "none".to_string()
-    } else if lf_only > 0 && crlf == 0 && cr_only == 0 {
-        "lf".to_string()
-    } else if crlf > 0 && lf_only == 0 && cr_only == 0 {
-        "crlf".to_string()
-    } else if cr_only > 0 && crlf == 0 && lf_only == 0 {
-        "cr".to_string()
-    } else {
-        "mixed".to_string()
-    }
-}
-
-/// Return byte spans for logical lines while retaining each line terminator in
-/// its span. `str::lines()` drops CRLF/LF, which is suitable for display but
-/// not for a byte-preserving file window.
-fn line_spans(content: &str) -> Vec<(usize, usize)> {
-    let bytes = content.as_bytes();
-    let mut spans = Vec::new();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\n' => {
-                spans.push((start, i + 1));
-                i += 1;
-                start = i;
-            }
-            b'\r' => {
-                let end = if bytes.get(i + 1) == Some(&b'\n') {
-                    i + 2
-                } else {
-                    i + 1
-                };
-                spans.push((start, end));
-                i = end;
-                start = i;
-            }
-            _ => i += 1,
-        }
-    }
-    if start < bytes.len() {
-        spans.push((start, bytes.len()));
-    }
-    spans
-}
-
-fn resolve_line_range(
-    spans: &[(usize, usize)],
-    start: Option<u32>,
-    end: Option<u32>,
-    path: &std::path::Path,
-) -> Result<(TextLineRange, usize, usize), ToolError> {
-    let requested_start = start.unwrap_or(1).max(1);
-    let requested_end = end.unwrap_or_else(|| spans.len().min(u32::MAX as usize) as u32);
-    if end.is_some_and(|value| value > 0 && value < requested_start) {
-        return Err(ToolError::new(
-            ToolErrorCode::InvalidInput,
-            "fs.read_text",
-            "end_line must be greater than or equal to start_line",
-        )
-        .with_path(path.to_string_lossy())
-        .with_details(serde_json::json!({"reason": "line_range_invalid"})));
-    }
-    if spans.is_empty() {
-        return Ok((
-            TextLineRange {
-                start_line: requested_start,
-                end_line: 0,
-            },
-            0,
-            0,
-        ));
-    }
-    if requested_start as usize > spans.len() {
-        let eof = spans.last().map(|(_, end)| *end).unwrap_or(0);
-        return Ok((
-            TextLineRange {
-                start_line: requested_start,
-                end_line: spans.len().min(u32::MAX as usize) as u32,
-            },
-            eof,
-            eof,
-        ));
-    }
-    let start_index = requested_start.saturating_sub(1) as usize;
-    let end_line = requested_end.min(spans.len() as u32);
-    let end_index = end_line as usize;
-    let range_start = spans
-        .get(start_index)
-        .map(|(start, _)| *start)
-        .unwrap_or_else(|| spans.last().map(|(_, end)| *end).unwrap_or(0));
-    let range_end = if end_index > 0 {
-        spans
-            .get(end_index.saturating_sub(1))
-            .map(|(_, end)| *end)
-            .unwrap_or(range_start)
-    } else {
-        range_start
-    };
-    Ok((
-        TextLineRange {
-            start_line: requested_start,
-            end_line,
-        },
-        range_start.min(range_end),
-        range_end.max(range_start),
-    ))
+    endings.style()
 }
 
 // ---------------------------------------------------------------------------

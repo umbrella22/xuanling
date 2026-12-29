@@ -2,8 +2,7 @@
  * worker. Only the model's tool choice/turn is scripted. No provider call. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { workflowHost, textResponse } from "../../xuanling-blueprint/test/managed-workflows/public-host-fixture.mjs";
 import { HarnessRuntime } from "../bridge-client.mjs";
 import * as plugin from "../index.mjs";
 import { bridgeConfig } from "./support.mjs";
@@ -15,12 +14,6 @@ import {
   executeTool,
 } from "../../xuanling-blueprint/test/runtime-contracts/agent-fixtures.mjs";
 const { createRunTool } = plugin;
-const fromBlueprint = createRequire(
-  new URL("../../xuanling-blueprint/package.json", import.meta.url),
-);
-const { SubagentRuntime } = await import(
-  pathToFileURL(fromBlueprint.resolve("@deepseek-ai/dsh-subagent"))
-);
 
 test("Blueprint binding waits for the Bridge terminal and exposes no process activity", async (t) => {
   const h = await harness(t, {
@@ -74,43 +67,35 @@ test("Blueprint node without the explicit binding cannot dispatch a native worke
 });
 
 test("Cordis plugin settles through actual DSH subagents and sends one final parent notice", async (t) => {
-  let activation;
+  // Delegation must originate in the registered root, not an independently
+  // constructed Blueprint task whose historical origin is "subagent".
+  const h = await workflowHost(t, { script: [textResponse("acknowledged")] });
   const notices = [];
-  const h = await harness(t, {
-    onTurn: async (call) => {
-      call.agent.steer = (message) => notices.push(message);
-      activation = await h.ctx.subagents.startActivation({
-        provider: "harness-bridge",
-        label: "Native result",
-        request: {
-          parent: call.agent,
-          cwd: h.root,
-          prompt: [
-            { type: "text", text: JSON.stringify({ scenario: "success", text: "EXTERNAL FINAL" }) },
-          ],
-        },
-        signal: new AbortController().signal,
-        delivery: "parent",
-      });
-      const result = await activation.result;
-      assert.equal(result.stopReason, "completed");
-      assert.deepEqual(result.output, [{ type: "text", text: "EXTERNAL FINAL" }]);
-      await activation.dispose();
-      call.finish();
-    },
+  h.ctx.on("agent/inbox/inserted", ({ agent, message }) => {
+    if (agent === h.caller) notices.push(message);
   });
-  // The existing fixture scripts the Agent factory. Supply its public lookup
-  // too so DSH can check the exact live parent and reserve child identities.
-  h.host.registry.get = (id) => h.host.calls.find((call) => call.agent.id === id)?.agent;
-  const subagents = await h.ctx.plugin(SubagentRuntime, {});
   const fiber = await h.ctx.plugin(plugin, bridgeConfig(h.root));
   assert.equal(h.ctx.subagents.getProvider("harness-bridge").inheritsParentContext, false);
-  await runSaved(h);
+  const activation = await h.ctx.subagents.startActivation({
+    provider: "harness-bridge",
+    label: "Native result",
+    parent: h.caller,
+    cwd: h.root,
+    prompt: [
+      { type: "text", text: JSON.stringify({ scenario: "success", text: "EXTERNAL FINAL" }) },
+    ],
+    signal: new AbortController().signal,
+    delivery: "parent",
+  });
+  const result = await activation.result;
+  assert.equal(result.stopReason, "completed");
+  assert.deepEqual(result.output, [{ type: "text", text: "EXTERNAL FINAL" }]);
+  await activation.dispose();
+  await h.caller.whenIdle();
   assert.ok(activation.childId.startsWith("harness-"));
   assert.equal(notices.length, 1);
   assert.ok(JSON.stringify(notices).includes("EXTERNAL FINAL"));
   assert.equal(JSON.stringify(notices).includes("PROCESS-ONLY-MARKER"), false);
   await fiber.dispose();
   assert.equal(h.ctx.subagents.getProvider("harness-bridge"), undefined);
-  await subagents.dispose();
 });

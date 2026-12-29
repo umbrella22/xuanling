@@ -81,7 +81,7 @@ test('strict native reader preserves proxy receiver, exposes only inspectSession
   }
   const host = resolveConversationHost({
     get(key) {
-      assert.equal(key, 'remote.blueprint')
+      assert.equal(key, 'remote:blueprint')
       return namespace
     }
   })

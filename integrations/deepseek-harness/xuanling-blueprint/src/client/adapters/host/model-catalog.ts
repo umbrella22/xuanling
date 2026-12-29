@@ -1,5 +1,5 @@
-/** One read-only view over DSH's existing Session model catalog. */
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+/** One read-only view over the DSH models namespace. */
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { ModelCatalogLink, ModelCatalogStatus } from './remote.ts'
 
 export interface ModelCatalogSnapshot {
@@ -51,7 +51,7 @@ export class ModelCatalogController {
     this.snapshot = { status: 'loading', value: null, error: null }
     this.publish()
     const operation = link
-      .modelCatalog()
+      .catalog()
       .then(response => {
         if (this.link !== link) return
         this.snapshot =

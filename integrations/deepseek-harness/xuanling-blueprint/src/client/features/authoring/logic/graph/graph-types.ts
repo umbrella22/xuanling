@@ -97,7 +97,6 @@ export interface GraphEditorState {
   requireNodes(ids: Iterable<string>): EditorNode[]
   movable(nodes: EditorNode[]): void
   measured(nodes: EditorNode[], measurements?: NodeMeasurements): Array<EditorNode & { width: number; height: number }>
-  portFor(edge: EditorEdge, side: 'from' | 'to'): CanvasPort
   checkedConnection(from: CanvasPort, to: CanvasPort, ignoreEdgeId?: string, canonicalRestore?: boolean): ConnectionVerdict
   connectionVerdict(from: CanvasPort, to: CanvasPort, ignoreEdgeId?: string): ConnectionVerdict
   transaction<T>(fn: () => T): T

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { dispatchTool, fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 import { acquireLibraryWriter, readLibraryDeletion } from '../../src/definition/library-state.ts'
 import { publishPackage } from '../../src/definition/package-create.ts'
@@ -25,14 +26,14 @@ async function fixture(t, config = {}) {
         return () => {}
       }
     })
-    new ToolRuntime(ctx, { mode: 'native' })
+    fixtureTools(ctx)
     const caller = { session: { id: 'author', header: {} }, ctx }
     ctx.provide('agents', { get: id => (id === caller.session.id ? caller : undefined) })
     ctx.provide('permissionPresets', { current: () => 'danger-full-access' })
     await ctx.plugin(BlueprintService, { workspaceRoot: root, runtimeRoot: join(root, '.xuanling'), ...config })
     contexts.push(ctx)
     const tool = (name, args = {}, signal = new AbortController().signal) =>
-      ctx.tools.execute({ name, arguments: args, agent: caller, callId: `${name}-call`, signal })
+      dispatchTool(ctx.tools, { name, arguments: args, agent: caller, callId: `${name}-call`, signal })
     return { ctx, service: ctx.blueprint, tool }
   }
   return { root, open, ...(await open()) }

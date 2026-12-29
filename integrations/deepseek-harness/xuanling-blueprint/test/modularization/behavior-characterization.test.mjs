@@ -62,16 +62,7 @@ function run(root, file, title) {
   const pattern = `^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
   const result = spawnSync(
     process.execPath,
-    [
-      '--experimental-transform-types',
-      '--import',
-      join(root, 'scripts/test-tsx-register.mjs'),
-      '--test',
-      '--test-concurrency=1',
-      '--test-reporter=tap',
-      `--test-name-pattern=${pattern}`,
-      file
-    ],
+    ['--import', join(root, 'scripts/test-tsx-register.mjs'), '--test', '--test-concurrency=1', '--test-reporter=tap', `--test-name-pattern=${pattern}`, file],
     {
       cwd: root,
       encoding: 'utf8',

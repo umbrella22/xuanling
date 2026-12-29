@@ -352,7 +352,7 @@ export function createStubHost() {
       get: key =>
         key === 'slots'
           ? slots
-          : key === 'remote.blueprint'
+          : key === 'remote:blueprint'
             ? {}
             : key === 'remote'
               ? remoteService
@@ -499,7 +499,7 @@ export function assertSeatContract(snapshot) {
 }
 
 // Source-side twin of loadClosureArtifact: same contract checks against
-// src/client/index.ts. Requires node --experimental-transform-types because
+// src/client/index.ts. Requires node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs because
 // the client graph uses TypeScript parameter properties.
 export async function loadSourceBootstrap() {
   if (!existsSync(SOURCE_ENTRY)) throw new ArtifactLoaderError('ARTIFACT_FILE_MISSING', 'source bootstrap missing: ' + SOURCE_ENTRY)
@@ -509,7 +509,7 @@ export async function loadSourceBootstrap() {
   } catch (error) {
     throw new ArtifactLoaderError(
       'ARTIFACT_SOURCE_IMPORT_UNSUPPORTED',
-      'source bootstrap could not be imported; run this probe with node --experimental-transform-types --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs: ' +
+      'source bootstrap could not be imported; run this probe with node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs: ' +
         error.message
     )
   }

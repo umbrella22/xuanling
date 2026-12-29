@@ -9,7 +9,7 @@ import * as yaml from 'js-yaml'
 import { prepareProfile, bootHost, stopHost } from './conversation-runtime.mjs'
 
 const HELP =
-  'node test/blueprint/capabilities/host-model-live.mjs --authorized-web-profile <absolute profile> --report-dir <fresh absolute directory>\nnode --experimental-transform-types test/blueprint/capabilities/host-model-live.mjs --self-test\nRuns exactly one explicit selected-model AgentTask and one default-fallback AgentTask in an ephemeral profile. Copies only the selected provider and its credential. Reports nonce, public Agent/LLM route and frozen Host composition checks; never writes provider bodies or credentials. No automatic redispatch. Self-test only uses production projection with in-memory fixtures.'
+  'node test/blueprint/capabilities/host-model-live.mjs --authorized-web-profile <absolute profile> --report-dir <fresh absolute directory>\nnode --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/host-model-live.mjs --self-test\nRuns exactly one explicit selected-model AgentTask and one default-fallback AgentTask in an ephemeral profile. Copies only the selected provider and its credential. Reports nonce, public Agent/LLM route and frozen Host composition checks; never writes provider bodies or credentials. No automatic redispatch. Self-test only uses production projection with in-memory fixtures.'
 if (process.argv.includes('--help')) {
   console.log(HELP)
   process.exit(0)

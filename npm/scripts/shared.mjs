@@ -129,6 +129,16 @@ export async function run(command, args, options = {}) {
   }
 }
 
+// npm 12 indexes pack receipts by package name, including for a single package.
+export function parsePackResult(stdout, packageName) {
+  const receipts = JSON.parse(stdout);
+  const receipt = receipts?.[packageName];
+  if (receipt?.name !== packageName || Object.keys(receipts).length !== 1 || !Array.isArray(receipt.files)) {
+    throw new Error(`npm pack did not return exactly one receipt for ${packageName}`);
+  }
+  return receipt;
+}
+
 export async function currentCommit() {
   const { stdout } = await run("git", ["rev-parse", "HEAD"]);
   return stdout.trim();

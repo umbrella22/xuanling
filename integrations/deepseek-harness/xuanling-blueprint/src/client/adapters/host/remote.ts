@@ -7,7 +7,7 @@ import type { AgentDocumentSummary } from '../../../host/agent-documents.ts'
 import { BLUEPRINT_INVOCATIONS } from '../../../typert-descriptors.ts'
 import type { BlueprintReferenceArgs, BlueprintReferenceView } from '../../../conversation/blueprint-reference-contracts.ts'
 import type { NodeMessageArgs, NodeMessageReceipt, NodeSessionView } from '../../../conversation/managed-node-contracts.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { PreflightRunValue } from '../../../host/preflight.ts'
 import type { LibraryRef, ListBlueprintLibrariesValue } from '../../../definition/library-ref.ts'
 export type { LibraryRef, LibrarySummary, ListBlueprintLibrariesValue } from '../../../definition/library-ref.ts'
@@ -52,9 +52,9 @@ export interface HostResourceCatalogEntry {
 export interface ResourceCatalogValue {
   resources: HostResourceCatalogEntry[]
 }
-/** DSH's Host-generation model directory, exposed through the existing Session Remote. */
+/** DSH's Host-generation model directory, exposed by the settings controller. */
 export interface ModelCatalogLink {
-  modelCatalog(): Promise<{
+  catalog(): Promise<{
     ok: boolean
     value?: ModelCatalog
     error?: { code: string; message?: string }
@@ -171,7 +171,7 @@ export interface HostLink {
 }
 export function resolveBlueprintHost(context: { get?: (key: string) => unknown }): HostLink | undefined {
   // Native Cordis authorizes the declared namespace, not a nested root read.
-  const namespace = context.get?.('remote.blueprint') as RemoteNamespace | undefined
+  const namespace = context.get?.('remote:blueprint') as RemoteNamespace | undefined
   if (!namespace) return undefined
   async function invoke<T>(method: string, args?: Record<string, unknown>): Promise<T> {
     const fn = namespace?.[method]

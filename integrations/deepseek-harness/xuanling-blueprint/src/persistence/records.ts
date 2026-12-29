@@ -110,7 +110,8 @@ export const teamMemberReservationSchema = z.strictObject({
   logicalName: z.string().min(1),
   nativeName: z
     .string()
-    .regex(/^bp-[a-f0-9-]{36}$/)
+    // Existing journals contain full UUIDs. DSH 0.4 accepts names up to 32 characters.
+    .regex(/^bp-(?:[a-f0-9]{28}|[a-f0-9-]{36})$/)
     .max(64),
   reservationSeq: z.number().int().positive(),
   schemaCanonicalJson: z.string().min(1),

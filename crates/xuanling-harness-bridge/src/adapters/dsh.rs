@@ -7,8 +7,8 @@
 //!
 //! According to the installed headless runner, a failed turn still ends with a
 //! `final` event (often empty) and exit code 1; the `turn_end` reason is the
-//! authoritative signal. Success therefore requires exit 0, a `completed`
-//! turn_end reason, a non-empty final text and no run-level error event.
+//! authoritative failure signal. Success requires exit 0, a completed turn_end,
+//! a matching completed final for the same Session, text and no run-level error.
 
 use std::path::PathBuf;
 
@@ -28,7 +28,7 @@ use crate::redact::Redactor;
 use crate::session::NativeSessionId;
 use crate::task::FrozenTask;
 
-const MINIMUM_VERSION: (u64, u64, u64) = (0, 2, 0);
+const MINIMUM_VERSION: (u64, u64, u64) = (0, 4, 0);
 const NON_INTERACTIVE_PROFILE: &str = "headless";
 
 struct TurnEnd {
@@ -72,7 +72,7 @@ impl Adapter for DshAdapter {
     }
 
     fn minimum_version(&self) -> &'static str {
-        "0.2.0"
+        "0.4.0-rc.1"
     }
 
     fn compatible(&self) -> bool {
@@ -131,6 +131,7 @@ impl Adapter for DshAdapter {
             "DSH_HOME".to_owned(),
             worker_path(&scratch.join("dsh-home"))?,
         );
+        env.insert("DSH_TELEMETRY_MODE".to_owned(), "DISABLED".to_owned());
         let patch_path = scratch.join("dsh-patch.yml");
         let patch = if turn.continuable {
             // A JSON string literal is also a YAML double-quoted scalar.
@@ -141,7 +142,12 @@ impl Adapter for DshAdapter {
             concat!(
                 "- id: session-persistence-jsonl\n  disabled: true\n",
                 "- id: session-query-sqlite\n  disabled: true\n",
+                "- id: session-search-sqlite\n  disabled: true\n",
                 "- id: session-projection-cache\n  disabled: true\n",
+                // These consumers require sessionPersistence in 0.4.
+                "- id: session-checkpoint-policy\n  disabled: true\n",
+                "- id: tool-agent-team\n  disabled: true\n",
+                "- id: agent-team\n  disabled: true\n",
             )
             .to_owned()
         };
@@ -203,6 +209,7 @@ pub struct DshCollector {
 struct DshEvents {
     turn_end: Option<TurnEnd>,
     final_text: Option<String>,
+    final_invalid: bool,
     error_event: Option<String>,
     invalid_events: usize,
     session_id: Option<NativeSessionId>,
@@ -254,6 +261,7 @@ impl Collector for DshCollector {
         let DshEvents {
             turn_end,
             final_text,
+            final_invalid,
             error_event,
             session_id,
             session_invalid,
@@ -318,6 +326,11 @@ impl Collector for DshCollector {
 
         match turn_end.kind.as_str() {
             "completed" => {
+                if final_invalid {
+                    return Collected::stream_incomplete(
+                        "native final reason did not confirm turn_end",
+                    );
+                }
                 if exit != 0 {
                     let mut message = format!("worker exited with code {exit}");
                     append_diagnostic(&mut message, diagnostic.as_deref(), " ");
@@ -498,6 +511,23 @@ impl DshEvents {
                 });
             }
             "final" => {
+                // The untruncated 0.4 terminal event binds the text to the native
+                // Session and durable reason. A status line alone cannot seal it.
+                let id = value.get("sessionId").and_then(Value::as_str);
+                if self
+                    .session_id
+                    .as_ref()
+                    .is_none_or(|prior| Some(prior.as_str()) != id)
+                {
+                    self.session_invalid = true;
+                }
+                let reason = value.pointer("/reason/kind").and_then(Value::as_str);
+                self.final_invalid |= self.final_text.is_some()
+                    || reason != Some("completed")
+                    || self
+                        .turn_end
+                        .as_ref()
+                        .is_none_or(|turn| turn.kind != "completed");
                 if let Some(text) = value.get("text").and_then(Value::as_str) {
                     self.final_text = Some(text.to_string());
                 }
@@ -560,13 +590,33 @@ mod tests {
     }
 
     #[test]
+    fn final_must_confirm_the_same_session_and_successful_turn() {
+        let opening = concat!(
+            r#"{"type":"session","sessionId":"session-one"}"#,
+            "\n",
+            r#"{"type":"status","phase":"turn_end","reason":{"kind":"completed"}}"#,
+            "\n"
+        );
+        for last in [
+            r#"{"type":"final","sessionId":"session-other","reason":{"kind":"completed"},"text":"OK"}"#,
+            r#"{"type":"final","sessionId":"session-one","reason":{"kind":"error"},"text":"OK"}"#,
+            r#"{"type":"final","sessionId":"session-one","reason":null,"text":"OK"}"#,
+            r#"{"type":"final","text":"OK"}"#,
+        ] {
+            let output = collect(&format!("{opening}{last}\n"), 0);
+            assert!(matches!(output.outcome, RunOutcome::Failed { .. }));
+            assert!(!output.output_complete);
+        }
+    }
+
+    #[test]
     fn completed_turn_returns_final_text() {
         let fixture = concat!(
             r#"{"type":"session","sessionId":"s","cwd":"/tmp"}"#,
             "\n",
             r#"{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"completed"}}"#,
             "\n",
-            r#"{"type":"final","text":"OK"}"#,
+            r#"{"type":"final","sessionId":"s","reason":{"kind":"completed"},"text":"OK"}"#,
             "\n"
         );
         let collected = collect(fixture, 0);
@@ -581,7 +631,7 @@ mod tests {
             "\n",
             r#"{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"error","error":{"code":"MISSING_CREDENTIAL","message":"no API key"}}}"#,
             "\n",
-            r#"{"type":"final","text":""}"#,
+            r#"{"type":"final","sessionId":"s","reason":{"kind":"error"},"text":""}"#,
             "\n"
         );
         let collected = collect(fixture, 0);
@@ -601,7 +651,7 @@ mod tests {
             "\n",
             r#"{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"blocked"}}"#,
             "\n",
-            r#"{"type":"final","text":""}"#,
+            r#"{"type":"final","sessionId":"s","reason":{"kind":"blocked"},"text":""}"#,
             "\n"
         );
         let collected = collect(fixture, 0);
@@ -615,7 +665,7 @@ mod tests {
             "\n",
             r#"{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"completed"}}"#,
             "\n",
-            r#"{"type":"final","text":""}"#,
+            r#"{"type":"final","sessionId":"s","reason":{"kind":"completed"},"text":""}"#,
             "\n"
         );
         let collected = collect(fixture, 0);
@@ -642,7 +692,7 @@ mod tests {
             for event in [
                 serde_json::json!({"type":"session","sessionId":"session-fixture"}),
                 serde_json::json!({"type":"status","phase":"turn_end","reason":{"kind":reason}}),
-                serde_json::json!({"type":"final","text":"{\"type\":\"harness_bridge.question\",\"question\":\"Which target?\"}"}),
+                serde_json::json!({"type":"final","sessionId":"session-fixture","reason":{"kind":reason},"text":"{\"type\":\"harness_bridge.question\",\"question\":\"Which target?\"}"}),
             ] {
                 collector.on_stdout(format!("{event}\n").as_bytes());
             }
@@ -665,7 +715,7 @@ mod tests {
         std::fs::write(&program, b"#!/bin/sh\n").expect("write program");
         let config = DshConfig {
             program,
-            version: Some("0.2.1".to_string()),
+            version: Some("0.4.0-rc.1".to_string()),
             profile: "web".to_string(),
         };
         let error = DshAdapter::new(&config).expect_err("web profile must be rejected");

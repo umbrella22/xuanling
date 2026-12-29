@@ -342,7 +342,7 @@ function classifyCommand(event, profile, version) {
   return classification;
 }
 
-function validateRuntime(events, profile, afterIndex, version) {
+function validateRuntime(events, profile, afterIndex, version, preset) {
   const pluginList = events.findIndex((event, index) =>
     index > afterIndex && event.kind === "command" && event.command_kind === "plugin_list" && event.exit_code === 0);
   const dumpConfig = events.findIndex((event, index) =>
@@ -359,16 +359,18 @@ function validateRuntime(events, profile, afterIndex, version) {
   }
   const restart = events.findIndex((event, index) =>
     index > cursor && event.kind === "restart_handoff" && event.status === "passed");
+  const probes = {
+    recommended: ["mcp__xuanling__memory_search", "mcp__xuanling__memory_get"],
+    "full-additive": ["mcp__xuanling__system_info"],
+    "filesystem-replacement": ["changes"],
+  }[preset];
   const discovery = events.findIndex((event, index) =>
     index > restart && event.kind === "tool_discovery" && event.status === "passed" &&
-    Array.isArray(event.tools) && event.tools.some((name) => /^mcp__xuanling__/.test(name)));
+    Array.isArray(event.tools) && probes.some((name) => event.tools.includes(name)));
   const toolCall = events.findIndex((event, index) =>
     index > discovery && event.kind === "tool_call" && event.status === "passed" &&
-    event.read_only === true && [
-      "mcp__xuanling__system_info",
-      "mcp__xuanling__memory_search",
-      "mcp__xuanling__memory_get",
-    ].includes(event.tool));
+    event.read_only === true && probes.includes(event.tool) && events[discovery]?.tools.includes(event.tool) &&
+    (event.tool !== "changes" || event.arguments?.action === "list"));
   if (restart === -1 || discovery === -1 || toolCall === -1) {
     reject("runtime_verification_incomplete", "restart, tool discovery, and harmless tool call must pass in order");
   }
@@ -419,7 +421,7 @@ function validateRuntimeIdentity(event, version) {
   if (
     !supportedTargets.has(targetId) || lockfileVersion !== version ||
     launcherVersion !== version || systemVersion !== version ||
-    nativeVersion !== `${version}-${targetId}` || contractVersion !== "2" ||
+    nativeVersion !== `${version}-${targetId}` || contractVersion !== "3" ||
     !normalizedNativePath.endsWith(expectedPathSuffix)
   ) {
     reject("runtime_version_incoherent", "lockfile, launcher, native package, resolved binary, and system_info must match the frozen version");
@@ -624,7 +626,7 @@ export function verifyTranscript(candidate) {
     } else if (mutationEvents.length === 0 || mutationEvents.some((event) => event.exit_code !== 0)) {
       reject("target_state_mismatch", "installed_verified requires successful mutation evidence");
     }
-    validateRuntime(events, profile, events.indexOf(afterEvents[0]), version);
+    validateRuntime(events, profile, events.indexOf(afterEvents[0]), version, preset);
   } else if (terminal.status === "rolled_back") {
     const failedApply = mutationEvents.find((event) => event.phase === "apply" && event.exit_code !== 0);
     const rollbackCommands = mutationEvents.filter((event) => event.phase === "rollback");

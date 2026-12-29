@@ -4,11 +4,13 @@ import { Context } from '@deepseek-ai/cordis'
 import { existsSync, mkdirSync, readFileSync, readdirSync, openSync, writeFileSync, fsyncSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SessionQuery from '@deepseek-ai/dsh-session-query'
 import SubagentRuntime, { foldSubagentDescriptor, SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
-import SessionController from '@deepseek-ai/dsh-api-session-controller'
+import { HistoryController } from '@deepseek-ai/dsh-api-session-controller/src/history/controller.ts'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { BlueprintService } from '../../src/index.ts'
@@ -36,6 +38,21 @@ function journal(ctx, root) {
   const controls = { beforeFlush: undefined, flushes: [] }
   ctx.provide('sessionPersistence', {
     identity: Symbol('navigation-journal'),
+    async create(header, { inheritedEventCount }) {
+      assert.equal(read(header.id), undefined)
+      const events = []
+      return {
+        header,
+        inheritedEventCount,
+        async append(batch) {
+          events.push(...batch)
+        },
+        async flush() {
+          writeFileSync(file(header.id), JSON.stringify({ header, inheritedEventCount, events }))
+        },
+        async close() {}
+      }
+    },
     async stat(id, options) {
       options?.signal?.throwIfAborted()
       const data = read(id)
@@ -85,33 +102,15 @@ function journal(ctx, root) {
 
 async function nativeServices(ctx, defaultDirectory) {
   if (ctx.get('workingDirectory') === undefined) provideFixtureWorkingDirectory(ctx, defaultDirectory)
+  if (!ctx.get('sessionData')) await ctx.plugin(PersistedSessionData)
   await ctx.plugin(SessionStore)
-  await ctx.plugin(AgentRegistry)
   await ctx.plugin(SessionProjections)
+  await ctx.plugin(AgentRegistry)
   new PointQuery(ctx)
-  // Alpha.3 SessionController registers its public session resource kind
-  // during construction. Keep this direct fixture aligned with the Typert
-  // provider contract instead of letting the controller fail before the
-  // navigation behavior is exercised.
-  ctx.provide('typert', {
-    lookups: { configure: () => () => {} },
-    contexts: { configureHost: () => () => {} },
-    resources: { register: () => () => {} }
-  })
+
   await ctx.plugin(SubagentRuntime, {})
   assert.ok(ctx.get('subagents'), 'alpha.2 runtime must activate before querying its native projections')
-  ctx.provide('fileUploads', { registerAgentResolver: () => () => {} })
-  ctx.provide('attachments', {
-    imageLimits: {
-      maxImageBytes: 1024,
-      maxImagesPerMessage: 10,
-      maxMessageImageBytes: 10240,
-      maxImagePixels: 100000,
-      maxImageDimension: 1000,
-      mediaTypes: ['image/png']
-    }
-  })
-  return new SessionController(ctx, { nativeOpen: false })
+  return new HistoryController(ctx)
 }
 
 async function navigationHarness(t, { beforeModel, onModel = call => call.finish(), ...options } = {}) {
@@ -176,7 +175,7 @@ async function navigationHarness(t, { beforeModel, onModel = call => call.finish
         finish(reason, '')
       }
       const leaveSession = child.ctx.get('sessions').enter(child.session)
-      const leaveAgent = h.ctx.agents.enter(child, options.parentAgent)
+      const leaveAgent = h.ctx.agents.enter(child)
       child.ctx.get('sessions').announce(child.session)
       await h.ctx.agents.announce(child, 'startup', options.signal)
       const dispose = handle.dispose.bind(handle)
@@ -198,18 +197,22 @@ async function navigationHarness(t, { beforeModel, onModel = call => call.finish
       throw error
     }
   })
-  const session = h.ctx.sessions.create(SessionId('navigation-source'), { meta: { cwd: h.rootDir } })
+  const data = await h.ctx.sessionData.create(SessionId('navigation-source'), { cwd: h.rootDir })
+  const session = h.ctx.sessions.prepare(data, { mode: 'create' })
+  const leaveSession = h.ctx.sessions.enter(session)
+  h.ctx.sessions.announce(session)
   const parent = { id: session.id, session, status: 'idle', whenIdle: async () => {}, cancel() {} }
   const scope = createScope(h.ctx, parent)
   parent.ctx = scope.ctx
-  const leaveParent = h.ctx.agents.enter(parent, undefined)
+  const leaveParent = h.ctx.agents.enter(parent)
   await h.ctx.agents.announce(parent, 'startup')
   t.after(async () => {
     for (const detach of detachers) detach()
     leaveParent()
+    leaveSession()
     await scope.dispose()
   })
-  const page = (address, session) => controller.page({ address, throughSeq: session.seq - 1 }, signal())
+  const page = (address, session) => controller.events({ address, throughSeq: session.seq - 1 }, signal())
   const address = child => ({ kind: 'subagent', parentSessionId: parent.id, childSessionId: child.id, mode: 'one-shot' })
   return {
     ...h,
@@ -230,7 +233,7 @@ async function navigationHarness(t, { beforeModel, onModel = call => call.finish
   }
 }
 
-test('host native navigation: sourced production AgentTask is readable by public session/page with its native child address', async t => {
+test('host native navigation: sourced production AgentTask is readable by public session/events with its native child address', async t => {
   let routeResult, ordinaryError
   const h = await navigationHarness(t, {
     onModel: async call => {
@@ -402,15 +405,18 @@ test('host native navigation: native page and sidebar catalog survive file reope
   })
   const projection = await controller.projections({ sessionId: h.parent.id }, signal())
   assert.deepEqual(projection.values.subagentCatalog, [{ id: child.id, createdAt: child.header.createdAt, mode: 'one-shot' }])
-  const page = await controller.page({ address: h.address(child), throughSeq: h.storage.read(child.id).events.length - 1 }, signal())
+  const page = await controller.events({ address: h.address(child), throughSeq: h.storage.read(child.id).events.length - 1 }, signal())
   assert.ok(JSON.stringify(page).includes(OUTPUT))
   assert.equal(page.records.filter(record => record.type === 'event' && record.event.type === 'subagent/descriptor').length, 1)
   await assert.rejects(
-    controller.page({ address: { ...h.address(child), parentSessionId: 'wrong-parent' }, throughSeq: 0 }, signal()),
+    controller.events({ address: { ...h.address(child), parentSessionId: 'wrong-parent' }, throughSeq: 0 }, signal()),
     errorCode('subagent/unauthorized')
   )
-  await assert.rejects(controller.page({ address: { ...h.address(child), mode: 'continuable' }, throughSeq: 0 }, signal()), errorCode('subagent/unauthorized'))
-  await assert.rejects(controller.page({ address: { kind: 'session', sessionId: child.id }, throughSeq: 0 }, signal()), errorCode('session/agent-busy'))
+  await assert.rejects(
+    controller.events({ address: { ...h.address(child), mode: 'continuable' }, throughSeq: 0 }, signal()),
+    errorCode('subagent/unauthorized')
+  )
+  await assert.rejects(controller.events({ address: { kind: 'session', sessionId: child.id }, throughSeq: 0 }, signal()), errorCode('session/agent-busy'))
   assert.deepEqual(await ctx.blueprint.inspectSession({ sessionId: child.id }), before)
   assert.equal(before.selected.run.runId, start.runId)
   assert.deepEqual(ctx.agents.list(), [])
@@ -604,7 +610,7 @@ test('host native navigation: unknown model effect retains native identity and o
     await ctx.fiber.dispose()
   })
   assert.deepEqual(await ctx.blueprint.inspectSession({ sessionId: child.id }), before)
-  const page = await controller.page({ address: h.address(child), throughSeq: h.storage.read(child.id).events.length - 1 }, signal())
+  const page = await controller.events({ address: h.address(child), throughSeq: h.storage.read(child.id).events.length - 1 }, signal())
   assert.equal(page.records.filter(record => record.type === 'event' && record.event.type === 'subagent/descriptor').length, 1)
   assert.equal(h.modelCalls(), 1)
   assert.deepEqual(ctx.agents.list(), [])

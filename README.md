@@ -49,7 +49,7 @@ The launcher requires Node.js 18.17 or newer and installs the matching native pa
 current platform.
 
 ```sh
-npm install --global @xuanling-rs/xuanling-mcp@0.12.0
+npm install --global @xuanling-rs/xuanling-mcp@0.13.0
 xuanling-mcp --version
 ```
 
@@ -62,7 +62,7 @@ An MCP client can pin the same version without a global install:
       "command": "npx",
       "args": [
         "-y",
-        "@xuanling-rs/xuanling-mcp@0.12.0",
+        "@xuanling-rs/xuanling-mcp@0.13.0",
         "--workspace-root",
         "/absolute/path/to/project",
         "--tool-profile",
@@ -182,8 +182,8 @@ editor, durable Runs, and optional native Agent Teams stages; it is installed se
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-memory@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 ```
 
 Replace `web` with the profile you use. The shipped `headless` profile works the same way; a new
@@ -253,7 +253,7 @@ on the development machine; they are not part of a public checkout.
 
 ## Version and compatibility
 
-The current repository release is `0.12.0`. Published npm versions and this repository revision can
+The current repository release is `0.13.0`. Published npm versions and this repository revision can
 target different DSH channels: check [CHANGELOG.md](CHANGELOG.md),
 [Releases](https://github.com/umbrella22/xuanling/releases), and each integration README for the
 exact channel and peer floor of the version you install. A DSH plugin installed into a profile is
@@ -262,7 +262,9 @@ started.
 
 ## Development
 
-Repository development requires Rust 1.98, Node.js 22.14 or newer, and npm 11.5.1 or newer.
+Development requires Rust 1.101.0, Node.js `^24.22.3 || >=26.13.1`, npm 12.2.3 and pnpm 12.31.0.
+Use the [CI Node version](.node-version) with your version manager. Release scripts parse npm 12 JSON.
+The DSH plugins in this checkout target `^0.4.0-rc.1`. Use a matching host and a new session.
 
 ```sh
 cargo fmt -p xuanling-toolkit -p xuanling-memory -p xuanling-mcp -- --check

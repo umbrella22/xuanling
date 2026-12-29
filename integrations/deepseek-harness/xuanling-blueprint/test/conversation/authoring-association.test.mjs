@@ -1,3 +1,4 @@
+import { fixtureTools, dispatchTool } from '../runtime-contracts/dsh-fixture.mjs'
 /**
  * T04 (C-04): a saved plan belongs to the conversation before any Run exists.
  * Red target: `inspectSession` previously reported `unbound` for every session
@@ -10,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 
 const candidate = (name = 'Plan') => ({
@@ -30,7 +30,7 @@ async function fixture(t, roots = {}) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${join(root, 'profile')}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  const tools = new ToolRuntime(ctx, { mode: 'native' })
+  const tools = fixtureTools(ctx)
   ctx.provide('workspaceController', { initializeDefault: async () => ({ workspace: { path: workspace } }) })
   const live = { id: 'session-a', session: { id: 'session-a', header: { id: 'session-a', isSeeded: false } }, ctx }
   ctx.provide('agents', { get: id => (String(id) === 'session-a' ? live : undefined), list: () => [live] })
@@ -45,7 +45,13 @@ async function fixture(t, roots = {}) {
   })
   let call = 0
   const dispatch = (name, args, sessionId = 'session-a', signal = new AbortController().signal) =>
-    tools.execute({ name, arguments: args, callId: `assoc-${++call}`, signal, agent: sessionId === 'session-a' ? live : { ctx, session: { id: sessionId } } })
+    dispatchTool(tools, {
+      name,
+      arguments: args,
+      callId: `assoc-${++call}`,
+      signal,
+      agent: sessionId === 'session-a' ? live : { ctx, session: { id: sessionId } }
+    })
   return { ctx, service: ctx.blueprint, tools, dispatch, root, workspace }
 }
 

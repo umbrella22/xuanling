@@ -2,7 +2,7 @@ import type { GraphEdge, XY } from '../../../../../definition/types.ts'
 import { ClipboardError, decodeClipboard, edgeKey, endpointNode, referencedResourceIds } from './clipboard.ts'
 import type { ClipboardFragment, ClipboardPasteResult } from './clipboard.ts'
 import type { EditorEdge, GraphEditorState, NodeMeasurements } from './graph-types.ts'
-import { EditorCommandError, nextEdgeId } from './graph-commands.ts'
+import { EditorCommandError, nextEdgeId, portForEdge } from './graph-commands.ts'
 
 export function createClipboardFragment(state: GraphEditorState, nodeIds: string[] = [...state.selection]): ClipboardFragment {
   if (!state.definition) throw new Error('no-definition')
@@ -118,8 +118,8 @@ export function pasteClipboardFragment(state: GraphEditorState, input: unknown, 
         const mapped = edge(original)
         const temporary: EditorEdge = { ...mapped, id: '' }
         const internal = fragment.edges.includes(original)
-        const from = state.portFor(temporary, 'from')
-        const to = state.portFor(temporary, 'to')
+        const from = portForEdge(state, temporary, 'from')
+        const to = portForEdge(state, temporary, 'to')
         const verdict = internal ? state.checkedConnection(from, to, undefined, true) : state.connectionVerdict(from, to)
         if (!verdict.ok) {
           if (verdict.reason === 'port-hidden') throw new EditorCommandError('port-hidden')

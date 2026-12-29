@@ -21,7 +21,7 @@
     }
   },
   "host": {
-    "dsh_version": "0.1.0-rc.7",
+    "dsh_version": "0.4.0-rc.1",
     "isolated_home": true
   },
   "selection": {
@@ -168,7 +168,7 @@
         "native_package_version": "0.2.4-darwin-arm64",
         "resolved_native_path": "/isolated/profile/node_modules/xuanling-mcp-darwin-arm64/bin/xuanling-mcp",
         "system_info_version": "0.2.4",
-        "mcp_contract_version": "2"
+        "mcp_contract_version": "3"
       }
     }
   ],

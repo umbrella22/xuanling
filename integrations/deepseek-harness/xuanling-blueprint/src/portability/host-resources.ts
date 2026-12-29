@@ -4,7 +4,7 @@
 import { createRequire } from 'node:module'
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import type { BlueprintDefinition } from '../definition/types.ts'
 import { hostResourceProvenance } from '../host/resource-catalog.ts'
 import { createHostResourceProvider } from '../resources/runtime-snapshots.ts'
@@ -41,16 +41,11 @@ export type HostExportResources = Map<string, HostExportResource>
 export const hostExportKey = (kind: string, id: string): string => `${kind}:${id}`
 
 const require = createRequire(import.meta.url)
-// `entryListSchema` belongs to cordis-plugin-include's js-yaml 4.x
-// dependency. Keep the schema and parser from the same package instance;
-// passing it to the workspace js-yaml 5.x parser throws on lookupSequenceTag.
-const includeRequire = createRequire(require.resolve('@deepseek-ai/cordis-plugin-include/package.json'))
 /** Reuse the Host's own include schema. Its !!js constructor retains an
  * expression object; parsing itself never evaluates an expression. */
 function parseComposition(content: string): unknown {
   try {
-    const yaml = includeRequire('js-yaml') as { load(text: string, options: { schema: unknown }): unknown }
-    return yaml.load(content, { schema: entryListSchema })
+    return parseEntryYaml(content)
   } catch {
     throw new PortabilityConflictError('Host preset composition parser unavailable or rejected')
   }
@@ -155,7 +150,7 @@ export function validatePackagedPreset(value: unknown): PackagedPreset {
 
 /** Check module visibility without importing or evaluating plugin code. A
  * visible module is only a preflight observation; DSH mount remains authority. */
-export function packagedPresetModulesAvailable(ownerCtx: { get(service: string): unknown; baseUrl?: string }, preset: PackagedPreset): boolean {
+export function packagedPresetModulesAvailable(ownerCtx: { get(service: string): unknown; baseUrl?: string | undefined }, preset: PackagedPreset): boolean {
   const loader = ownerCtx.get('loader') as { builtins?: Record<string, unknown>; entries?(): Iterable<{ options: { name: string } }> } | undefined
   const registered = new Set(typeof loader?.entries === 'function' ? [...loader.entries()].map(entry => entry.options.name) : [])
   let resolver = require

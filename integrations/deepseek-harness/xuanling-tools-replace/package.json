@@ -1,13 +1,13 @@
 {
   "name": "@xuanling-rs/xuanling-dsh-tools-replace",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Opt-in DeepSeek Harness filesystem replacement facade backed by XuanLing MCP with host approval, observation, image, and diff projection.",
   "license": "MIT",
   "private": false,
   "dependencies": {
-    "@deepseek-ai/dsh-mcp-client": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-tool-fs": "^0.2.1-rc.2",
-    "@xuanling-rs/xuanling-mcp": "0.12.0"
+    "@deepseek-ai/dsh-mcp-client": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-tool-fs": "^0.4.0-rc.1",
+    "@xuanling-rs/xuanling-mcp": "0.13.0"
   },
   "files": [
     "LICENSE",
@@ -15,6 +15,8 @@
     "README-ZH.md",
     "cordis.patch.yml",
     "filesystem-facade.mjs",
+    "agent-tools.mjs",
+    "changes.mjs",
     "mcp-result-adapter.mjs"
   ],
   "dsh": {
@@ -23,7 +25,8 @@
     }
   },
   "engines": {
-    "node": ">=22.14.0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.4.0-rc.1"
   },
   "homepage": "https://github.com/umbrella22/xuanling/tree/main/integrations/deepseek-harness#readme",
   "bugs": {

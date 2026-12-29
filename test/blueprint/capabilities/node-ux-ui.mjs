@@ -1110,7 +1110,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const options = parseCli(process.argv.slice(2))
     if (options.help)
       console.log(
-        'Usage: node --experimental-transform-types test/blueprint/capabilities/node-ux-ui.mjs --report-dir <fresh absolute directory> [--phase red|green] [--pnpm-executable <physical absolute real pnpm CLI>]\nNo build. Always real CLI installation/keyless structural bound Run/native Edge. Both phases assert the target behavior; product red exits 1, invalid CLI exits 2. Green remains incomplete while any required journey is not-run.'
+        'Usage: node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/node-ux-ui.mjs --report-dir <fresh absolute directory> [--phase red|green] [--pnpm-executable <physical absolute real pnpm CLI>]\nNo build. Always real CLI installation/keyless structural bound Run/native Edge. Both phases assert the target behavior; product red exits 1, invalid CLI exits 2. Green remains incomplete while any required journey is not-run.'
       )
     else {
       const r = await runCollector(options)

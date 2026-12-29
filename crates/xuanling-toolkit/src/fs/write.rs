@@ -717,12 +717,7 @@ pub fn fs_edit(ctx: &InvocationContext, req: &FsEditRequest) -> Result<FsEditRes
         .with_details(serde_json::json!({ "actual_sha256": before_sha256 })));
     }
 
-    // Collect all match byte-offsets.
-    let offsets: Vec<usize> = original_str
-        .match_indices(&req.old)
-        .map(|(i, _)| i)
-        .collect();
-    let count = offsets.len() as u64;
+    let count = original_str.matches(&req.old).count() as u64;
     if count == 0 {
         return Err(ToolError::new(
             ToolErrorCode::NotFound,
@@ -733,10 +728,7 @@ pub fn fs_edit(ctx: &InvocationContext, req: &FsEditRequest) -> Result<FsEditRes
     }
     if count > 1 && !req.replace_all {
         // Multiple matches: report locations WITHOUT writing (plan §8.4).
-        let locations: Vec<MatchLocation> = offsets
-            .iter()
-            .map(|&off| line_column(original_str, off))
-            .collect();
+        let locations = match_locations(original_str, &req.old);
         return Err(ToolError::new(
             ToolErrorCode::Conflict,
             "fs.edit",
@@ -807,22 +799,27 @@ pub fn fs_edit(ctx: &InvocationContext, req: &FsEditRequest) -> Result<FsEditRes
     })
 }
 
-/// 1-based (line, column) of a byte `offset` in `s` (column is a byte column
-/// within the line, 1-based).
-fn line_column(s: &str, offset: usize) -> MatchLocation {
-    let mut line = 1u64;
-    let mut last_nl = None;
-    for (i, b) in s.as_bytes().iter().enumerate() {
-        if i >= offset {
-            break;
-        }
-        if *b == b'\n' {
-            line += 1;
-            last_nl = Some(i);
-        }
-    }
-    let column = (offset - last_nl.map(|i| i + 1).unwrap_or(0)) as u64 + 1;
-    MatchLocation { line, column }
+/// Report 1-based lines and UTF-8 byte columns. Only scan bytes since the
+/// previous match, including any line breaks inside a multi-line needle.
+pub(super) fn match_locations(text: &str, needle: &str) -> Vec<MatchLocation> {
+    let mut cursor = 0;
+    let mut line = 1;
+    let mut line_start = 0;
+    text.match_indices(needle)
+        .map(|(offset, _)| {
+            for (i, byte) in text.as_bytes()[cursor..offset].iter().enumerate() {
+                if *byte == b'\n' {
+                    line += 1;
+                    line_start = cursor + i + 1;
+                }
+            }
+            cursor = offset;
+            MatchLocation {
+                line,
+                column: (offset - line_start) as u64 + 1,
+            }
+        })
+        .collect()
 }
 
 /// Context lines kept around each change region (plan W7.3, C-11).
@@ -1023,8 +1020,8 @@ fn group_hunks(old: &[&str], new: &[&str], ops: &[DiffOp]) -> Vec<DiffHunkSpec> 
 /// newline state is preserved by the apply step, so the diff never encodes
 /// trailing-newline changes.
 pub(crate) fn make_unified_diff(original: &str, updated: &str) -> String {
-    let old_body = original.strip_suffix('\n').unwrap_or(original);
-    let new_body = updated.strip_suffix('\n').unwrap_or(updated);
+    let old_body = original.trim_suffix('\n');
+    let new_body = updated.trim_suffix('\n');
     let old: Vec<&str> = old_body.split('\n').collect();
     let new: Vec<&str> = new_body.split('\n').collect();
     let ops = diff_lines(&old, &new);

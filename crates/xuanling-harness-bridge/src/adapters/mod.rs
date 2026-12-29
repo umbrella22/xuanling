@@ -73,7 +73,7 @@ pub(crate) const VERIFIED_ISOLATION: &[IsolationTuple] = &[
         worker: "dsh",
         os: "macos",
         arch: "aarch64",
-        version: "0.2.2-rc.5",
+        version: "0.4.0-rc.1",
     },
     IsolationTuple {
         worker: "zcode",

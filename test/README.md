@@ -17,7 +17,7 @@ repository release `0.10.0`.
 
 ## Deterministic gates
 
-Run from the repository root. The npm gates need Rust 1.98, Node.js 22.14+, npm 11.5.1+, and
+Run from the repository root. The npm gates need Rust 1.101.0, Node.js `^24.22.3 || >=26.13.1`, npm 12.2.3, and
 `git`; the crate-boundary test runs `cargo metadata`, so a Rust toolchain must be on `PATH`. No
 build step is required.
 
@@ -52,6 +52,20 @@ node test/deepseek-harness/scripts/verify-deepseek-bridge.mjs \
 node test/deepseek-harness/scripts/verify-deepseek-bridge.mjs \
   --binary target/release/xuanling-mcp \
   --tool-profile memory
+```
+
+### Agent editing and recovery
+
+The portability gate runs the compiled MCP server against a temporary project. No DSH profile
+or credentials are required. The last two commands use DSH Desktop’s installed runtime and isolated
+sessions. The scope check exercises native and PTC Agents, exclusions, approval and unloading.
+For a frozen npm install, use `node` and pass `--dsh-root test/blueprint/node_modules/@deepseek-ai/dsh`.
+
+```sh
+cargo build --locked -p xuanling-mcp
+node test/host-integration/verify-agent-workflow.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/host-integration/verify-deepseek-filesystem-facade.mjs --dsh-root "$DSH_INSTALL_DIR" --xuanling-mcp-bin target/debug/xuanling-mcp --agent-tools
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/host-integration/verify-dsh-agent-scopes.mjs --dsh-root "$DSH_INSTALL_DIR" --xuanling-mcp-bin target/debug/xuanling-mcp
 ```
 
 ## Host integration

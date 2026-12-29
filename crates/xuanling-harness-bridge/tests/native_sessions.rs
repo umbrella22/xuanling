@@ -12,7 +12,7 @@ fn runtime(root: &std::path::Path) -> RuntimeConfig {
         "adapters": {
             "codex": {"program": program, "version": "0.165.0"},
             "claude": {"program": program, "version": "2.1.311"},
-            "dsh": {"program": program, "version": "0.2.1-rc.3"},
+            "dsh": {"program": program, "version": "0.4.0-rc.2"},
             "zcode": {"runner": program, "script": program, "version": "0.17.0", "mode": "plan"}
         }
     }))
@@ -156,8 +156,9 @@ fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
             "unverified-codex": {"kind":"codex", "program":program, "version":"0.173.1", "ignore_user_config":true},
             "ambient-codex": {"kind":"codex", "program":program, "version":"0.171.0"},
             "old-codex": {"kind":"codex", "program":program, "version":"0.165.0", "ignore_user_config":true},
-            "seek": {"kind":"dsh", "program":program, "version":"v0.2.2-rc.5"},
-            "unverified-seek": {"kind":"dsh", "program":program, "version":"0.2.2-rc.6"},
+            "seek": {"kind":"dsh", "program":program, "version":"v0.4.0-rc.1"},
+            "legacy-seek": {"kind":"dsh", "program":program, "version":"0.2.2-rc.5"},
+            "unverified-seek": {"kind":"dsh", "program":program, "version":"0.4.0-rc.2"},
             "z": {"kind":"zcode", "runner":program, "script":program, "version":"0.18.0", "mode":"plan"},
             "new-z": {"kind":"zcode", "runner":program, "script":program, "version":"v0.18.3", "mode":"plan"},
             "unverified-z": {"kind":"zcode", "runner":program, "script":program, "version":"0.18.2", "mode":"plan"},
@@ -180,18 +181,25 @@ fn topology_a_isolation_is_gated_by_platform_version_and_worker_mode() {
         ("old-codex", "0.165.0", Disabled, Unsupported),
         (
             "seek",
-            "0.2.2-rc.5",
+            "0.4.0-rc.1",
             if verified { Disabled } else { Unsupported },
             resume,
         ),
         ("z", "0.18.0", resume, resume),
         ("new-z", "0.18.3", resume, resume),
         ("unverified-z", "0.18.2", Unsupported, Unsupported),
-        ("unverified-seek", "0.2.2-rc.6", Unsupported, Unsupported),
+        ("legacy-seek", "0.2.2-rc.5", Unsupported, Unsupported),
+        ("unverified-seek", "0.4.0-rc.2", Unsupported, Unsupported),
         ("review", "2.1.311", Disabled, Unsupported),
     ] {
         let adapter = registry.config.adapter(id).unwrap();
         assert_eq!(adapter.version(), version, "{id}");
+        if id == "legacy-seek" {
+            assert!(
+                !adapter.compatible(),
+                "0.2 must not be admitted by the new floor"
+            );
+        }
         assert_eq!(adapter.session_policy(false), single, "{id} single turn");
         assert_eq!(adapter.session_policy(true), multi, "{id} continuation");
     }

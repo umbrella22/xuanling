@@ -2,12 +2,12 @@
 
 ## DeepSeek Harness structured runtime compatibility copy
 
-`src/host/dsh-structured-compat.ts` includes the unchanged body of
+`src/host/dsh-structured-compat.ts` is derived from
 `packages/subagent/subagent-in-process-driver/src/structured.ts` from
 DeepSeek Harness revision `5badb15009ae1756c3afe0ae0cef1faafc290ccc`.
 Original body SHA256:
 `0c911d97ef20b7f18509d7a3e49b0000da1d723aa6e77060161c1ff311596975`.
-The compatibility copy is not a claim that this helper is a public DSH API.
+The derivative uses the DSH 0.4 report prompt position and `parent.token` for enclosing calls.
 The following license applies to that source and its bundled derivative.
 
 MIT License

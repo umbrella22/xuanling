@@ -11,7 +11,8 @@ automatic retry, model fallback or inference deadline is added.
 that result before continuing. The provider returns DSH's standard one-shot
 `SubagentRun`; DSH handles child identity, result delivery and parent wake-up.
 Neither route supports steering, session resume, inherited parent history,
-`agentPreset`, `agentOptions`, `outputSchema` or `maxDepth`.
+`agentPreset`, `agentOptions` or `maxDepth`. DSH delivers final assistant content in
+`result.output`; check `result.stopReason` before accepting it.
 
 ```mermaid
 flowchart TD
@@ -32,6 +33,9 @@ flowchart TD
 ```
 
 ## Configuration
+
+Requires DSH `^0.4.0-rc.1` and Node.js `^24.22.3 || >=26.13.1`. Keep the host
+services in the same Cordis scope as the provider and tool registrations.
 
 Build the native executables from the repository root:
 
@@ -165,8 +169,7 @@ npm run test:blueprint
 ```
 
 The Blueprint test requires its sibling package's development dependencies
-and Node 22/24 with `--experimental-transform-types`, matching Blueprint's
-source test harness. The adapter itself runs as JavaScript on Node 22.14+.
+and the same Node.js type transformation support as Blueprint’s source tests.
 Tests exercise real stdio Bridge and a compiled fake native worker. Blueprint
 tests use its production driver and real DSH Tools/SubagentRuntime with a
 scripted model turn. They do not prove provider calls, installed desktop UI,

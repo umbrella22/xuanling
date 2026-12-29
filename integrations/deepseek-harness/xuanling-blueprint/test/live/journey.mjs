@@ -134,12 +134,12 @@ export function profilePatch({ workspaceRoot, runtimeRoot, observerModule, toolI
     'preset-cordis',
     'agent-instructions',
     'skill-filesystem',
-    ...toolIds
+    // The native dispatch root is infrastructure. Removing it prevents even an empty tool set from running.
+    ...toolIds.filter(id => id !== 'tool-registry-native')
   ])
   return [
     ...[...disabled].map(id => `- id: ${id}\n  disabled: true`),
     '- id: preset-standard\n  config:\n    id: standard\n    order: 1\n    plugins: []',
-    '- id: agent-loop\n  config:\n    agents: []',
     "- id: system-prompt\n  config:\n    personaPrefix: ''\n    personaSuffix: ''",
     provider !== 'blueprint-live'
       ? `- id: llm-pi-ai\n  config:\n    providers:\n      ${provider}:\n        apiKeyEnv: BP_LIVE_PROVIDER_KEY`

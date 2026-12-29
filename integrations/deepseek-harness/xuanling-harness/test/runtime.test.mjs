@@ -210,10 +210,9 @@ test("unsupported capabilities, prompt blocks, and cwd reject before bridge star
   assert.deepEqual(provider.capabilities, {
     agentOptions: false,
     agentPreset: false,
-    outputSchema: false,
     depthLimit: false,
   });
-  for (const key of ["agentOptions", "agentPreset", "outputSchema", "maxDepth"])
+  for (const key of ["agentOptions", "agentPreset", "maxDepth"])
     await assert.rejects(provider.start({ ...h.request, [key]: {} }), {
       code: "UNSUPPORTED_CAPABILITY",
     });

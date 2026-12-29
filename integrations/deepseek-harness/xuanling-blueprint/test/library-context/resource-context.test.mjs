@@ -1,3 +1,4 @@
+import { fixtureWorkspaces, fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 /**
  * T03 (C-03): catalog, preflight and freeze read Skills in the same Workspace
  * and Host scope. Red target (confirmed F-02): the previous implementation
@@ -10,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 
 function definition(id = 'bp-skill') {
@@ -51,13 +51,16 @@ async function fixture(t) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${profile}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  new ToolRuntime(ctx, { mode: 'native' })
-  ctx.provide('workspaceRegistry', {
-    list: () => [
-      { id: 'ws-alpha', title: 'Alpha', path: workspace, sessionIds: ['session-1'] },
-      { id: 'ws-beta', title: 'Beta', path: other, sessionIds: [] }
-    ]
-  })
+  fixtureTools(ctx)
+  ctx.provide(
+    'workspaceRegistry',
+    fixtureWorkspaces({
+      list: () => [
+        { id: 'ws-alpha', title: 'Alpha', path: workspace, sessionIds: ['session-1'] },
+        { id: 'ws-beta', title: 'Beta', path: other, sessionIds: [] }
+      ]
+    })
+  )
   ctx.provide('agents', { get: id => (id === 'session-1' ? agent : undefined), list: () => [agent] })
   ctx.provide('skills', {
     list: async options => {

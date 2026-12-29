@@ -35,7 +35,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
+      - run: npm install --global npm@12.2.3
 
       - name: Install plugin dependencies
         working-directory: integrations/deepseek-harness/xuanling-blueprint

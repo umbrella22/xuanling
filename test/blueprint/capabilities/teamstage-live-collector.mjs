@@ -12,7 +12,7 @@ import { captureEvidenceFingerprint } from '../../../integrations/deepseek-harne
 import { parseTeamStageCollectorConfiguration } from './teamstage-live.mjs'
 
 const PACKAGE = '@xuanling-rs/xuanling-dsh-blueprint'
-const TEAM_PROFILE = '@deepseek-ai/dsh-experimental-agent-team-profile'
+const TEAM_SERVICE = '@deepseek-ai/dsh-agent-team'
 const REPORT_ENV = 'BP_LIVE_TEAM_REPORT_DIR'
 const BLUEPRINT_ID = 'live-teamstage'
 const LEAD_SESSION = 'live-teamstage-lead'
@@ -712,7 +712,7 @@ if (!observationOnly) {
     ${config.leadAgentPreset ? `setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, ${JSON.stringify(config.leadAgentPreset)}) },` : ''}
     agentOptions: { provider: 'blueprint-live', model: ${JSON.stringify(config.model)} } })
   readySessionId = handle.agent.id
-  ${config.leadAgentPreset ? 'leadToolNames = ctx.tools.schemas(handle.agent).map(tool => tool.name).sort()' : ''}
+  ${config.leadAgentPreset ? 'leadToolNames = ctx.tools.getAll(handle.agent).map(tool => tool.name).sort()' : ''}
   ctx.effect(() => () => handle.dispose())
 }
 operatorReady = true
@@ -869,8 +869,8 @@ if (config?.mode === 'live') {
     profile: {
       isolated: true,
       install_mode: 'linked',
-      dsh_version: '0.2.1-rc.2',
-      team_profile: TEAM_PROFILE
+      dsh_version: '0.4.0-rc.1',
+      team_service: TEAM_SERVICE
     },
     key_read: false,
     provider_calls: 0,
@@ -889,6 +889,7 @@ if (config?.mode === 'live') {
       {
         mode: 'live',
         installMode: 'linked',
+        team: true,
         keyFile: isolatedKey,
         providerBaseUrl: config.baseUrl,
         providerModel: config.model,
@@ -900,7 +901,7 @@ if (config?.mode === 'live') {
     )
     const manifestPath = join(profile.profileDir, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    manifest.dsh.profile.bundles.push(TEAM_PROFILE)
+    manifest.dsh.profile.bundles.push(TEAM_SERVICE)
     writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 })
     profile.env.XUANLING_TEAMSTAGE_COLLECTOR_OBSERVE_ONLY = '0'
     const boot = bootHost(profile, facts.steps)

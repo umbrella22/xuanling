@@ -345,7 +345,7 @@ impl SearchPathFilters {
 
         let mut extension_suffixes = Vec::with_capacity(options.file_extensions.len());
         for value in &options.file_extensions {
-            let suffix = value.strip_prefix('.').unwrap_or(value);
+            let suffix = value.trim_prefix('.');
             if suffix.is_empty() || suffix.contains('/') || suffix.contains('\\') {
                 return Err(ToolError::new(
                     ToolErrorCode::InvalidInput,
@@ -635,15 +635,7 @@ pub fn glob(ctx: &InvocationContext, req: &FsGlobRequest) -> Result<FsGlobResult
             .unwrap_or(dent.path())
             .to_string_lossy()
             .replace('\\', "/");
-        let kind = if dent.file_type().is_dir() {
-            EntryKind::Directory
-        } else if dent.file_type().is_file() {
-            EntryKind::File
-        } else if dent.file_type().is_symlink() {
-            EntryKind::Symlink
-        } else {
-            EntryKind::Other
-        };
+        let kind = EntryKind::from(dent.file_type());
         let kind_ok = match &kind {
             EntryKind::File => req.include_files,
             EntryKind::Directory => req.include_dirs,

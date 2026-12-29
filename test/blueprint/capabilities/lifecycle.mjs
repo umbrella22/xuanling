@@ -2,6 +2,7 @@
 // Real, keyless packed lifecycle via the public DSH CLI. No SDK app launch,
 // source mounts, import-only green, inherited credentials or historical reports.
 import { spawn } from 'node:child_process'
+import { installedPnpmBinary } from './pnpm-binary.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -199,7 +200,6 @@ function profilePatch(observer, runtimeRoot, mode, withPlugin) {
   if (mode === 'headless') disabled.push('headless-runner')
   return [
     ...disabled.map(id => `- id: ${id}\n  disabled: true`),
-    '- id: agent-loop\n  config:\n    agents: []',
     ...(withPlugin ? [`- id: xuanling-blueprint\n  config: ${JSON.stringify({ runtimeRoot, skillRoots: [] })}`] : []),
     `- insert:\n    - id: lifecycle-observer\n      name: ${JSON.stringify(observer)}\n      config: {}`,
     '',
@@ -344,7 +344,7 @@ async function main(options) {
     report.artifacts.source_lib_hashes_before = sourceBefore
     report.artifacts.runtime_sentinel_sha256_before = sentinelBefore
     const artifactDir = join(reportDir, 'artifacts'); mkdirSync(artifactDir)
-    const packed = JSON.parse(await run('pack', 'npm', ['pack', '--ignore-scripts', '--workspaces=false', '--json', '--pack-destination', artifactDir], { cwd: BP, timeout: 120_000 }))
+    const packed = Object.values(JSON.parse(await run('pack', 'npm', ['pack', '--ignore-scripts', '--workspaces=false', '--json', '--pack-destination', artifactDir], { cwd: BP, timeout: 120_000 })))
     check(Array.isArray(packed) && packed.length === 1 && packed[0].name === PACKAGE
       && typeof packed[0].filename === 'string' && basename(packed[0].filename) === packed[0].filename, 'LIFECYCLE_PACK_INVALID')
     const tarball = join(artifactDir, packed[0].filename)
@@ -355,8 +355,8 @@ async function main(options) {
     // Public CLI needs pnpm on PATH. Provision only this fixture's tool home;
     // scripts disabled, no shared dependencies/profile or corepack user store.
     const tool = join(temp, 'tools')
-    await run('isolated-pnpm', 'npm', ['install', '--prefix', tool, '--ignore-scripts', '--no-audit', '--no-fund', 'pnpm@11.27.1'], { timeout: 300_000 })
-    environment.PATH = `${join(tool, 'node_modules', '.bin')}${process.platform === 'win32' ? ';' : ':'}${environment.PATH ?? ''}`
+    await run('isolated-pnpm', 'npm', ['install', '--prefix', tool, '--ignore-scripts', '--no-audit', '--no-fund', 'pnpm@12.31.0'], { timeout: 300_000 })
+    environment.PATH = `${dirname(installedPnpmBinary(join(tool, 'node_modules', 'pnpm')))}${process.platform === 'win32' ? ';' : ':'}${environment.PATH ?? ''}`
     const profile = `lifecycle-${mode}-${randomUUID()}`
     const profileDir = join(environment.DSH_HOME, 'profiles', profile), manifestPath = join(profileDir, 'package.json')
     const manifest = () => JSON.parse(readFileSync(manifestPath, 'utf8'))

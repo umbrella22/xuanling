@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { TARGETS } from "../packages/xuanling-mcp/lib/targets.js";
-import { parseArgs, requiredArg, run, stableJson } from "./shared.mjs";
+import { PACKAGE_NAME, TARGETS } from "../packages/xuanling-mcp/lib/targets.js";
+import { parseArgs, parsePackResult, requiredArg, run, stableJson } from "./shared.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const packageDirectory = path.resolve(requiredArg(args, "package"));
@@ -26,14 +26,10 @@ if (kind === "platform" && !platformTarget) {
 await mkdir(outputDirectory, { recursive: true });
 const { stdout } = await run(
   "npm",
-  ["pack", "--json", "--pack-destination", outputDirectory],
+  ["pack", "--json", "--ignore-scripts", "--pack-destination", outputDirectory],
   { cwd: packageDirectory },
 );
-const results = JSON.parse(stdout);
-if (!Array.isArray(results) || results.length !== 1) {
-  throw new Error(`npm pack returned ${results.length} results`);
-}
-const result = results[0];
+const result = parsePackResult(stdout, platformTarget?.packageName ?? PACKAGE_NAME);
 const paths = result.files.map((file) => file.path).sort();
 const expectedPaths =
   kind === "main"

@@ -297,7 +297,7 @@ fn doctor_and_health_agree_on_normalized_version_pins() {
         "workers": {
             "bare": {"kind": "codex", "program": codex, "version": "0.172.0", "ignore_user_config": true},
             "banner": {"kind": "codex", "program": codex, "version": "codex-cli 0.172.0", "ignore_user_config": true},
-            "seek": {"kind": "dsh", "program": dsh, "version": "v0.2.2-rc.5"}
+            "seek": {"kind": "dsh", "program": dsh, "version": "v0.4.0-rc.1"}
         }
     }).to_string()).unwrap();
 
@@ -310,7 +310,7 @@ fn doctor_and_health_agree_on_normalized_version_pins() {
     for (id, token) in [
         ("bare", "0.172.0"),
         ("banner", "0.172.0"),
-        ("seek", "0.2.2-rc.5"),
+        ("seek", "0.4.0-rc.1"),
     ] {
         let check = &report["workers"][id];
         let worker = workers.iter().find(|worker| worker["id"] == id).unwrap();
@@ -374,7 +374,7 @@ fn named_worker_probes_and_projects_only_job_metadata() {
         "workspaces": {"test": temp.path()},
         "results_dir": temp.path(),
         "env_allowlist": ["BRIDGE_PROBE_TEST_SECRET"],
-        "adapters": {"dsh": {"program": support::fake_worker(), "version": "0.2.1"}},
+        "adapters": {"dsh": {"program": support::fake_worker(), "version": "0.4.0-rc.2"}},
         "workers": {
             "codex-review": {"kind":"codex", "program": support::fake_worker(), "model":"fixture", "reasoning_effort":"medium", "ignore_user_config":true},
             "codex-deep": {"kind":"codex", "program": support::fake_worker(), "version":"0.160.0", "profile":"bridge-deep"}
@@ -671,7 +671,7 @@ fn dsh_pending_counts_native_envelopes_and_step_ends_without_text() {
     let program = temp.path().join("fixture-dsh");
     std::os::unix::fs::symlink(support::fake_worker(), &program).unwrap();
     std::fs::write(&path, json!({
-        "workspaces":{"test":temp.path()}, "adapters":{"dsh":{"program":program,"version":"0.2.2-rc.5"}}
+        "workspaces":{"test":temp.path()}, "adapters":{"dsh":{"program":program,"version":"0.4.0-rc.1"}}
     }).to_string()).unwrap();
     let mut server = support::McpProcess::start(&path);
     server.initialize();

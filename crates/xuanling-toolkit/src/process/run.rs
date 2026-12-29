@@ -718,9 +718,7 @@ pub(super) async fn drain_stream(
                     .map(|capture| StreamCapture::Bounded(Box::new(capture)))
             } else {
                 let buf = read_until_eof_or_stop(stream, label, &mut stop).await?;
-                Ok(StreamCapture::Inline(
-                    String::from_utf8_lossy(&buf).into_owned(),
-                ))
+                Ok(StreamCapture::Inline(String::from_utf8_lossy_owned(buf)))
             }
         }
         ProcessStreamMode::File { path } => {
@@ -838,9 +836,8 @@ async fn drain_stream_bounded(
             writer = Some(w);
         }
     }
-    let truncated = total > preview.len() as u64;
-    let preview_lossy = std::str::from_utf8(&preview).is_err();
-    let preview_str = String::from_utf8_lossy(&preview).into_owned();
+    let preview_raw_bytes = preview.len() as u64;
+    let truncated = total > preview_raw_bytes;
     let (sha256, artifact) = match writer {
         Some(w) => {
             let artifact = w.finalize()?;
@@ -848,9 +845,13 @@ async fn drain_stream_bounded(
         }
         None => (crate::fs::sha256_hex(&preview), None),
     };
+    let (preview, preview_lossy) = match String::from_utf8(preview) {
+        Ok(text) => (text, false),
+        Err(error) => (error.into_utf8_lossy(), true),
+    };
     Ok(BoundedCapture {
-        preview: preview_str,
-        preview_raw_bytes: preview.len() as u64,
+        preview,
+        preview_raw_bytes,
         preview_lossy,
         truncated,
         total_bytes: total,

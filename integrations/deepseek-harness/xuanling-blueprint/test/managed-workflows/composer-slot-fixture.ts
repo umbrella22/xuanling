@@ -1,6 +1,6 @@
 import React from 'react'
 import { Context } from '@deepseek-ai/cordis'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import { apply, inject } from '../../src/client/index.ts'
 import { en, zh } from '../../src/client/shared/i18n/locales.ts'
 export async function composerSlot(namespace: any, sessionIds: string[]) {
@@ -12,8 +12,8 @@ export async function composerSlot(namespace: any, sessionIds: string[]) {
       children: {
         'conversation.composer': { kind: 'chain', scope: 'session' },
         'conversation.view': { kind: 'list', scope: 'session' },
-        main: { kind: 'keyed', scope: 'global' },
-        'sidebar.panellist': { kind: 'list', scope: 'global' }
+        main: { kind: 'keyed', scope: 'root' },
+        'sidebar.panellist': { kind: 'list', scope: 'root' }
       }
     } as any,
     () => null
@@ -45,13 +45,14 @@ export async function composerSlot(namespace: any, sessionIds: string[]) {
   }
   ctx.provide('sessions', { list, binding: (id: string) => bindings.get(id) } as any)
   ctx.provide('uiSession', {} as any)
+  ctx.provide('uiConversation', {} as any)
   ctx.provide('uiWorkspace', {} as any)
   let language: 'en' | 'zh' = 'en'
   const t = (key: string, params: Record<string, unknown> = {}) =>
     (language === 'en' ? en : zh)[key as keyof typeof en]?.replace(/\{(\w+)\}/g, (_, name) => String(params[name])) ?? key
   ctx.provide('locale', { register: () => () => {}, bind: () => t } as any)
   ctx.provide('slots', { register: slots.register.bind(slots), inject: (_key: string, register: () => () => void) => register() } as any)
-  ctx.provide('remote', { $mount: async () => ctx.provide('remote.blueprint', namespace) } as any)
+  ctx.provide('remote', { $mount: async () => ctx.provide('remote:blueprint', namespace) } as any)
   const fiber = ctx.plugin({ inject, apply })
   await fiber
   const owner = (sessionId: string, pendingInteraction?: unknown) => ({

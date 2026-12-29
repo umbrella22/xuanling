@@ -5,10 +5,7 @@ import { TeamNativeAdapter, TeamCapabilityUnavailableError } from '../../src/tea
 test('W2.6 C-01/C-08 optional native Team capability resolves through Context.get without undeclared service property reads', () => {
   const lead = { id: 'lead' }
   const team = {
-    membership: agent => ({ root: agent, id: 'lead', role: 'lead', name: 'lead' }),
-    listMembers() {},
-    spawnTeammate() {},
-    sendMessage() {},
+    isEnabled: agent => agent === lead,
     createTask() {},
     getTask() {},
     listTasks() {},
@@ -19,7 +16,8 @@ test('W2.6 C-01/C-08 optional native Team capability resolves through Context.ge
   const agents = { get: id => (id === lead.id ? lead : undefined) }
   const values = new Map([
     ['agents', agents],
-    ['agentTeams', team]
+    ['agentTeams', team],
+    ['subagents', { rootOf: () => lead }]
   ])
   const context = {
     get: key => values.get(key),

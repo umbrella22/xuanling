@@ -364,7 +364,7 @@ test('export-import-export preserves formatted Host artifact bindings and comple
 test('unknown provenance custom MCP resolves matching public configEditor entry and excludes fixture secret', async () => {
   const ctx = {
     get(name) {
-      if (name === 'tools') return { schemas: () => [{ name: 'mcp__custom__read', description: 'Read' }] }
+      if (name === 'tools') return { getAll: () => [{ name: 'mcp__custom__read', description: 'Read' }] }
       if (name === 'configEditor')
         return {
           entries: () => [

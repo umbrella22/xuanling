@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime, defineTool } from '@deepseek-ai/dsh-tools'
+import { fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 import { BLUEPRINT_INVOCATIONS } from '../../src/typert-descriptors.ts'
 import { resolveBlueprintHost } from '../../src/client/adapters/host/remote.ts'
@@ -34,7 +35,7 @@ async function fixture(t) {
       }
     ]
   })
-  new ToolRuntime(ctx, { mode: 'native' })
+  fixtureTools(ctx)
   ctx.tools.register(
     defineTool({
       name: 'mcp__project__read',

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { installedPnpmBinary } from './pnpm-binary.mjs'
 import { supportsDshVersion, DSH_COMPATIBILITY_RANGE } from './dsh-version.mjs'
 // W0.2 external capability probe for the DSH blueprint plugin plan
 // (plan: docs/plans/dsh-blueprint-plugin-development-plan.md, plan_id dsh-blueprint-plugin-v1).
@@ -235,7 +236,7 @@ async function main() {
   const s0 = step('S0', 'verify installed dsh CLI version')
   const dshBin = join(BP_ROOT, 'node_modules', '.bin', 'dsh')
   if (!existsSync(dshBin)) {
-    s0.done({ status: 'failed', error: 'dsh CLI not found; run npm install in test/blueprint' })
+    s0.done({ status: 'failed', error: 'dsh CLI not found; run pnpm install --frozen-lockfile in test/blueprint' })
     finalize(1)
     return
   }
@@ -281,22 +282,16 @@ async function main() {
     report.environment.platform = `${process.platform}/${process.arch}`
   }
 
-  // S2p: pnpm provisioning. The corepack shim bundled with Node 24 resolves
-  // pnpm 12 (no packageManager pin in the published @deepseek-ai/dsh manifest)
-  // but expects bin/pnpm.cjs, which pnpm 12 no longer ships — the shim aborts
-  // with MODULE_NOT_FOUND. Provision a standalone pnpm 11 on PATH instead so
-  // the profile's plugin install runs without corepack. Recorded as U01
-  // evidence: an installable combo needs pnpm <12 on PATH (or an equivalent
-  // pin) on this Node corepack.
+  // Use the same standalone pnpm as the test workspace, independent of global Corepack pinning.
   if (!ONLY || ONLY === 'add' || ONLY === 'boot') {
-    const s2p = step('S2p', 'provision standalone pnpm (bypass corepack shim incompatibility)')
+    const s2p = step('S2p', 'provision standalone pnpm (isolated workspace pin)')
     const pnpmTool = join(tempRoot, 'pnpm-tool')
-    const pnpmInstall = run('npm', ['install', '--prefix', pnpmTool, '--no-audit', '--no-fund', 'pnpm@11.27.1'], { env, cwd: tempRoot, timeout: 300_000 })
-    const toolBin = join(pnpmTool, 'node_modules', '.bin')
+    const pnpmInstall = run('npm', ['install', '--prefix', pnpmTool, '--ignore-scripts', '--no-audit', '--no-fund', 'pnpm@12.31.0'], { env, cwd: tempRoot, timeout: 300_000 })
+    const toolBin = dirname(installedPnpmBinary(join(pnpmTool, 'node_modules', 'pnpm')))
     env.PATH = `${toolBin}:${env.PATH ?? process.env.PATH}`
     const pnpmCheck = run('pnpm', ['--version'], { env, cwd: tempRoot })
-    const pnpmOk = assert('P2p', 'standalone pnpm 11.27.1 resolves on the probe PATH', pnpmInstall.status === 0 && pnpmCheck.stdout.trim() === '11.27.1', `install=${pnpmInstall.status} pnpm=${pnpmCheck.stdout.trim() || redactProbeEvidenceText(pnpmCheck.stderr).slice(0, 200)}`)
-    report.environment.pnpm_provisioning = { strategy: 'standalone-11.27.1-on-path', corepack_shim_incompatible: true }
+    const pnpmOk = assert('P2p', 'standalone pnpm 12.31.0 resolves on the probe PATH', pnpmInstall.status === 0 && pnpmCheck.stdout.trim() === '12.31.0', `install=${pnpmInstall.status} pnpm=${pnpmCheck.stdout.trim() || redactProbeEvidenceText(pnpmCheck.stderr).slice(0, 200)}`)
+    report.environment.pnpm_provisioning = { strategy: 'standalone-12.31.0-on-path' }
     s2p.done({ status: pnpmOk ? 'passed' : 'failed' })
     if (!pnpmOk) {
       finalize(1)

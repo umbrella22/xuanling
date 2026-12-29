@@ -1,3 +1,4 @@
+import { dispatchTool, fixtureSession } from '../runtime-contracts/dsh-fixture.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
@@ -5,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { BlueprintService } from '../../src/index.ts'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { harness, definition, agentNode, runArgs, drain, records } from '../runtime-contracts/agent-fixtures.mjs'
@@ -18,24 +19,19 @@ async function liveHarness(t, options = {}) {
   // These lineage/idempotency cases run with explicit Host Full access.
   // Native preset and approval behavior is covered by permission-policy.
   h.ctx.provide('permissionPresets', { current: () => 'danger-full-access' })
+  const projectionFiber = await h.ctx.plugin(SessionProjections)
   const registryFiber = await h.ctx.plugin(AgentRegistry)
   // Public real AgentRegistry owns caller identities; only the model/factory
   // boundary is scripted using the existing public create fixture.
   t.mock.method(h.ctx.agents, 'create', h.host.registry.create.bind(h.host.registry))
-  const projectionFiber = await h.ctx.plugin(SessionProjections)
-  h.ctx.sessionProjections.register({
-    key: 'turnBoundary',
-    stateVersion: 1,
-    init: () => ({ lastTurn: 0, openTurnStartSeq: null }),
-    apply: (state, event) => (event.type === 'turn/start' ? { lastTurn: event.data.turn, openTurnStartSeq: event.seq } : state)
-  })
   const add = async (id, origin) => {
     id = SessionId(id)
-    const session = Session.create(id, [], { id, version: SESSION_FORMAT_VERSION, createdAt: Date.now(), isSeeded: false, ...(origin ? { origin } : {}) })
+    const session = await fixtureSession(h.ctx, id, origin ? { origin } : {})
     const agent = { id, session, status: 'running', whenIdle: () => Promise.resolve(), cancel() {} }
     const scope = createScope(h.ctx, agent)
     agent.ctx = scope.ctx
-    const unregister = await h.ctx.agents.register(agent)
+    const unregister = h.ctx.agents.enter(agent)
+    await h.ctx.agents.announce(agent, 'startup')
     session.append('turn/start', { turn: 7 })
     t.after(async () => {
       await unregister()
@@ -45,11 +41,11 @@ async function liveHarness(t, options = {}) {
   }
   const caller = await add('root-caller')
   t.after(async () => {
-    await projectionFiber.dispose()
     await registryFiber.dispose()
+    await projectionFiber.dispose()
   })
   const tool = (name, args = {}, agent = caller, callId = 'native-call') =>
-    h.nativeTools.execute({
+    dispatchTool(h.nativeTools, {
       name,
       arguments: args,
       callId: ToolCallId(callId),
@@ -189,7 +185,7 @@ test('host: native missing/stale/forged caller and subagent recursion reject, Ho
   const h = await liveHarness(t)
   const doc = await h.save(definition()),
     args = { blueprintId: doc.blueprintId, expectedRevision: doc.documentRevision, input: {} }
-  const noCaller = await h.nativeTools.execute({
+  const noCaller = await dispatchTool(h.nativeTools, {
     name: 'blueprint_start',
     arguments: args,
     callId: ToolCallId('missing'),
@@ -200,7 +196,12 @@ test('host: native missing/stale/forged caller and subagent recursion reject, Ho
   const forged = await h.tool('blueprint_start', args, { ...h.caller }, 'forged')
   assert.equal(forged.isError, true)
   assert.equal(forged.error.info.code, 'session-unavailable')
-  const stale = await h.tool('blueprint_start', args, { ...h.caller, id: SessionId('stale'), session: Session.create(SessionId('stale')) }, 'stale')
+  const stale = await h.tool(
+    'blueprint_start',
+    args,
+    { ...h.caller, id: SessionId('stale'), session: await fixtureSession(h.ctx, SessionId('stale')) },
+    'stale'
+  )
   assert.equal(stale.isError, true)
   assert.equal(stale.error.info.code, 'session-unavailable')
   const child = await h.add('child-caller', 'subagent')
@@ -316,10 +317,10 @@ test('host: headless service initializes without Tools and tool registration dis
   const headless = await harness(t, { tools: false, factory: false })
   assert.equal((await headless.service.ping()).status, 'ok')
   const h = await liveHarness(t)
-  assert.ok(h.nativeTools.schemas().some(tool => tool.name === 'blueprint_start'))
-  await h.close()
+  assert.ok(h.nativeTools.getAll().some(tool => tool.name === 'blueprint_start'))
+  await h.fiber.dispose()
   assert.equal(
-    h.nativeTools.schemas().some(tool => tool.name.startsWith('blueprint_')),
+    h.nativeTools.getAll().some(tool => tool.name.startsWith('blueprint_')),
     false
   )
 })

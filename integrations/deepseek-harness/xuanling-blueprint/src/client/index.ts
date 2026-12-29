@@ -4,10 +4,11 @@ import type { AssetRef } from '../definition/library-ref.ts'
 import React from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ConversationStore, ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { BoundActions } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
-import type {} from '@deepseek-ai/dsh-api-session-controller/remote'
+import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import TYPERT_REMOTE from '../typert.remote.ts'
 import { createBlueprintPanel } from './features/authoring/ui/panel/panel-composition.tsx'
@@ -22,6 +23,7 @@ import { NativeChatNavigation } from './features/conversation/logic/chat-navigat
 import { observeManagedComposers } from './features/conversation/logic/managed-composer-registry.ts'
 
 interface SlotsRuntime {
+  entriesOfSlot?(key: 'conversation.session'): readonly { store?: ConversationStore }[]
   inject(key: string, register: () => () => void): () => void
   register<Props>(options: Record<string, unknown>, component: React.ComponentType<Props>): () => void
 }
@@ -43,13 +45,13 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
   })
   const panel = ctx.plugin({
-    inject: ['slots', 'remote.blueprint', 'locale'],
+    inject: ['slots', 'remote:blueprint', 'locale'],
     apply: scope => applyPanel(scope, navigation)
   })
   // Optional session services may arrive later. Do not await this child: the
   // global workspace must remain usable without a conversation environment.
   const conversation = ctx.plugin({
-    inject: ['slots', 'remote.blueprint', 'uiSession', 'sessions', 'locale'],
+    inject: ['slots', 'remote:blueprint', 'uiSession', 'uiConversation', 'sessions', 'locale'],
     apply: scope => applyConversation(scope, navigation)
   })
   try {
@@ -107,7 +109,10 @@ function applyConversation(ctx: Context, navigation: NativeChatNavigation): void
             order: 20,
             locale: BLUEPRINT_LOCALE,
             label: () => t('conversation.label'),
-            inject: (sessionId: ConvViewProps['sessionId']): ConversationViewInjected => {
+            // Share the shell's session-local store. openView only addresses
+            // entity focus requests; Chat does not accept a focus kind.
+            store: slots.entriesOfSlot?.('conversation.session')[0]?.store,
+            inject: (sessionId: ConvViewProps['sessionId'], actions?: BoundActions<ConversationStore>): ConversationViewInjected => {
               const binding = sessions.binding(sessionId)
               if (!binding) throw new Error('xuanling-blueprint: session-unavailable')
               let controller = controllers.get(binding)
@@ -119,7 +124,14 @@ function applyConversation(ctx: Context, navigation: NativeChatNavigation): void
                 controller,
                 ...(createPlanEditor === undefined ? {} : { createPlanEditor }),
                 openSession: (target, owner = sessionId) => navigation.openSession(target, owner),
-                chatNavigation: navigation
+                chatNavigation: navigation,
+                ...(actions && {
+                  selectChat: () => {
+                    if (sessions.binding(sessionId) !== binding) return
+                    ctx.uiConversation.binding(binding).activate('chat')
+                    actions.setView('chat')
+                  }
+                })
               }
             }
           },
@@ -133,15 +145,12 @@ function applyConversation(ctx: Context, navigation: NativeChatNavigation): void
 function applyPanel(ctx: Context, navigation: NativeChatNavigation): void {
   const slots = ctx.get('slots') as SlotsRuntime
   const hostLink = resolveBlueprintHost(ctx)
-  // Session is a sibling Remote namespace owned by DSH's session controller.
-  // Resolve it in a child fiber so hosts without the optional session client can
-  // still mount the Blueprint panel. The Web profile supplies the native
-  // `remote.session.modelCatalog()` implementation through this dependency.
+  // The settings controller owns the catalog. Keep the panel usable while its optional Remote is absent.
   const modelCatalogReady =
     typeof ctx.inject === 'function'
       ? new Promise<ModelCatalogLink | undefined>(resolve => {
-          ctx.inject(['remote.session'], scope => {
-            resolve(scope.get('remote.session') as ModelCatalogLink)
+          ctx.inject(['remote:models'], scope => {
+            resolve(scope.get('remote:models'))
           })
         })
       : Promise.resolve(undefined)

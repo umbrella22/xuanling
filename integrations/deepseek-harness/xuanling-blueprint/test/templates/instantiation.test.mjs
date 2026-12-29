@@ -1,3 +1,4 @@
+import { fixtureWorkspaces, fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 /**
  * T10 (C-10): a template instantiated into two structurally different projects
  * produces its own concrete v2 definition and an evidence-backed preparation.
@@ -9,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 
 const definition = (id, name) => ({
@@ -37,13 +37,16 @@ async function fixture(t) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${profile}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  new ToolRuntime(ctx, { mode: 'native' })
-  ctx.provide('workspaceRegistry', {
-    list: () => [
-      { id: 'ws-source', title: 'Source Docs', path: source, sessionIds: [] },
-      { id: 'ws-node', title: 'Node Project', path: nodeProject, sessionIds: [] }
-    ]
-  })
+  fixtureTools(ctx)
+  ctx.provide(
+    'workspaceRegistry',
+    fixtureWorkspaces({
+      list: () => [
+        { id: 'ws-source', title: 'Source Docs', path: source, sessionIds: [] },
+        { id: 'ws-node', title: 'Node Project', path: nodeProject, sessionIds: [] }
+      ]
+    })
+  )
   await ctx.plugin(BlueprintService, { globalLibraryRoot: globalLibrary })
   t.after(async () => {
     await ctx.fiber.dispose()

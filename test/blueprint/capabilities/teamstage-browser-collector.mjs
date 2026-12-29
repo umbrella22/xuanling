@@ -20,7 +20,7 @@ import { captureEvidenceFingerprint } from '../../../integrations/deepseek-harne
 import { validateTeamStageBrowserReceipt } from '../../../integrations/deepseek-harness/xuanling-blueprint/test/browser/teamstage-browser.mjs'
 
 const LEAD = 'live-teamstage-lead', BLUEPRINT = 'live-teamstage'
-const TEAM_PROFILE = '@deepseek-ai/dsh-experimental-agent-team-profile'
+const TEAM_SERVICE = '@deepseek-ai/dsh-agent-team'
 const CHAT = /^(?:Chat|对话|聊天)$/i, BLUEPRINT_TAB = /^(?:Blueprint|XuanLing Blueprint|蓝图|玄灵蓝图)$/i
 const TERMINALS = ['succeeded', 'failed', 'cancelled', 'timed_out', 'recovery_required']
 
@@ -102,7 +102,7 @@ async function main() {
       isolatedKey = join(root, 'provider-key.txt'); writeFileSync(isolatedKey, key, { flag: 'wx', mode: 0o600 }); receipt.key_read = true
     }
     phase('cli-pack-install')
-    profile = await prepareProfile({ mode: options.mode, installMode: 'cli', pnpmExecutable: options['pnpm-executable'], keyFile: isolatedKey,
+    profile = await prepareProfile({ mode: options.mode, team: true, installMode: 'cli', pnpmExecutable: options['pnpm-executable'], keyFile: isolatedKey,
       providerModel: config.model, providerProtocol: config.protocol, providerBaseUrl: config.baseUrl },
     { prepare: async () => {
       const fixture = prepareLiveTeamFixture(root, paths, config), policy = join(root, 'teamstage-acceptance-policy.mjs')
@@ -110,8 +110,7 @@ async function main() {
       fixture.operatorModules.push(policy)
       return fixture
     } }, root, receipt.steps)
-    const manifestPath = join(profile.profileDir, 'package.json'), manifest = JSON.parse(readFileSync(manifestPath))
-    manifest.dsh.profile.bundles.push(TEAM_PROFILE); writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 })
+    const manifestPath = join(profile.profileDir, 'package.json')
     const profilePackages = installedDshInventory(profile.profileDir)
     // The official profile disables autoInstallPeers. DSH peer packages are
     // provided by the CLI installation's public package resolver.
@@ -119,7 +118,7 @@ async function main() {
     validateInstalledDshTuple(tuple, installed)
     if (profilePackages.length) validateInstalledDshTuple(tuple, profilePackages)
     receipt.installation = { mode: 'cli', profile: profile.profile, isolated: true, manifest_sha256: sha256(readFileSync(manifestPath)),
-      dsh_version: tuple.packages['@deepseek-ai/dsh'].version, team_profile: TEAM_PROFILE, packages: installed,
+      dsh_version: tuple.packages['@deepseek-ai/dsh'].version, team_service: TEAM_SERVICE, packages: installed,
       profile_packages: profilePackages, peer_resolution: 'official DSH CLI runtime; autoInstallPeers=false', artifacts: profile.installedInventory }
     profile.env.XUANLING_TEAMSTAGE_COLLECTOR_OBSERVE_ONLY = '0'
     phase('boot-native-host')

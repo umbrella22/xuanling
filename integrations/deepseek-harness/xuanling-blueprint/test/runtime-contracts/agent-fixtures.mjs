@@ -1,3 +1,4 @@
+import { fixtureTools, dispatchTool, fixtureSession } from './dsh-fixture.mjs'
 /** Sol A exclusive fixture. Script only the public Agent factory/model boundary;
  * real DSH Tools, scope, Session, production executor/driver and JSON store run.
  * No installed-native-structured assumption, tool policy emulation, sleep, or
@@ -9,10 +10,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted'
 import { createMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { BlueprintService } from '../../src/index.ts'
 import { BlueprintAgentExecutor } from '../../src/host/agent-executor.ts'
 import { decodeDefinition, validateDefinition } from '../../src/definition/index.ts'
@@ -71,7 +72,7 @@ export function contentTool(name, effect = () => {}) {
   }
 }
 export function executeTool(call, name, args = {}, extra = {}) {
-  return call.agent.ctx.tools.execute({
+  return dispatchTool(call.agent.ctx.tools, {
     callId: ToolCallId(randomUUID()),
     name,
     arguments: args,
@@ -111,18 +112,7 @@ function registryFixture(ctx, onTurn) {
     async create(options) {
       options.signal?.throwIfAborted()
       const id = SessionId(options.sessionId)
-      const session = Session.create(
-        id,
-        options.seed,
-        {
-          version: SESSION_FORMAT_VERSION,
-          id,
-          createdAt: Date.now(),
-          isSeeded: false,
-          ...options.meta
-        },
-        options.inheritedEventCount
-      )
+      const session = await fixtureSession(ctx, id, options.meta)
       const idle = Promise.withResolvers()
       let finished = false
       const call = {
@@ -222,6 +212,7 @@ export async function harness(t, { onTurn = call => call.finish(), config = {}, 
   writeFileSync(join(rootDir, 'lib', 'agents', 'worker.md'), AGENT_BYTES)
   writeFileSync(join(rootDir, 'lib', 'schemas', 'answer.json'), JSON.stringify(SCHEMA))
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionData)
   const sections = []
   ctx.provide('systemPrompt', {
     tools() {
@@ -242,11 +233,12 @@ export async function harness(t, { onTurn = call => call.finish(), config = {}, 
     ctx.provide('ptcRuntime', {
       language: 'typescript',
       isolation: 'test',
-      resolve: request => request,
+      resolve: request => ({ ...request, timeoutMs: null }),
+      async release() {},
       run: ptcRun
     })
   }
-  const nativeTools = tools ? new ToolRuntime(ctx, { mode }) : undefined
+  const nativeTools = tools ? fixtureTools(ctx, mode) : undefined
   const effects = []
   const removers = []
   for (const name of ['read_allowed', 'write_other', 'host_denied']) {
@@ -299,6 +291,7 @@ export async function harness(t, { onTurn = call => call.finish(), config = {}, 
     rootDir,
     runtimeRoot,
     ctx,
+    fiber,
     service,
     nativeTools,
     host,

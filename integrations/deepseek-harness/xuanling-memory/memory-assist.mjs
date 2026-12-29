@@ -246,7 +246,7 @@ export function apply(ctx, config) {
   const agentClient = makeClient(config.binary, config.agentConfig, readAgentBinding, AGENT_TOOLS);
   const control = readControlBinding && makeClient(config.binary, config.controlConfig, readControlBinding, CONTROL_TOOLS);
   const handleDecision = control && config.minimumApiTarget && makeDecisionHandler(control, config.minimumApiTarget,
-    () => ctx.get?.('approval') ?? ctx.approval, readAgentBinding, readControlBinding);
+    () => ctx.get('approval'), readAgentBinding, readControlBinding);
   ctx.on('agent/pre-step', makePreStep({
     readConfiguration: readAgentBinding, agentClient, handleDecision,
   }));

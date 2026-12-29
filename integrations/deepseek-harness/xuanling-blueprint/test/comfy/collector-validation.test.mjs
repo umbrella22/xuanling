@@ -1868,8 +1868,8 @@ function synthetic(t) {
     finished_at: iso(finished),
     environment: {
       canvas_test: 'browser',
-      node: 'v24.11.1',
-      dsh_version_output: '0.2.1-rc.2',
+      node: 'v24.24.0',
+      dsh_version_output: '0.4.0-rc.1',
       browser_version: 'synthetic Chromium',
       temp_root: '/tmp/xuanling-bp-probe-synthetic'
     },

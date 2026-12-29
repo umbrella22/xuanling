@@ -1,5 +1,5 @@
 /** Native TeamStage execution of the scheduler's original frozen graph Attempt. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -8,7 +8,7 @@ import type { GraphNode } from '../definition/types.ts'
 import type { RunRecord, TeamMemberReservation } from '../persistence/records.ts'
 import type { RunStore } from '../persistence/run-store.ts'
 import type { PreparedTeam } from '../resources/runtime-snapshots.ts'
-import { TeamNativeAdapter } from './native-adapter.ts'
+import { TeamIdentityUnavailableError, TeamNativeAdapter } from './native-adapter.ts'
 import { TeamStageRunner } from './runner.ts'
 import { acceptTeamOutput } from './acceptance.ts'
 import { TeamOutputArtifacts } from './output-artifact.ts'
@@ -16,7 +16,7 @@ import { admitTeamDriver, TEAM_MEMBER_TOOLS, TeamDriverError, type TeamProviders
 import { installTeamMemberScope } from './member-scope.ts'
 import { teamStageControl, teamStageAbortError, TeamStageObservations } from './observability.ts'
 
-type PendingMember = { reservation: TeamMemberReservation; agent?: Agent; scope?: ReturnType<typeof installTeamMemberScope> }
+type PendingMember = { childId: SessionId; reservation: TeamMemberReservation; agent?: Agent; scope?: ReturnType<typeof installTeamMemberScope> }
 
 function parseSpawnedMember(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TeamDriverError('teamstage-member-identity-unavailable')
@@ -118,30 +118,31 @@ export class TeamStageDriver {
             schema: prepared.outputSchema,
             resourceDigests: resource.resourceDigests
           })
-          pending.push({ reservation })
+          pending.push({ reservation, childId: SessionId(randomUUID()) })
         }
         removeCreation = this.ctx.on('agent/created', async ({ agent, signal: creationSignal }) => {
           try {
-            const roster = adapter.listMembers(lead)
-            const row = roster.find(row => row.id === agent.id && pending.some(entry => entry.reservation.nativeName === row.name))
-            if (row === undefined) return
-            const entry = pending.find(entry => entry.reservation.nativeName === row.name)!
+            // DSH publishes tree membership after agent/created, but accepts the first
+            // prompt immediately afterwards. Bind only the pre-reserved direct child.
+            const entry = pending.find(item => item.childId === agent.id)
+            if (entry === undefined) return
             signal.throwIfAborted()
             creationSignal?.throwIfAborted()
             const registry = this.ctx.get('agents')
-            if (registry?.get(SessionId(agent.id)) !== agent) throw new TeamDriverError('teamstage-member-identity-unavailable')
-            const membership = lead.service.tryMembership?.(agent) ?? lead.service.membership(agent)
             if (
-              membership.root !== lead.agent ||
-              membership.role !== 'teammate' ||
-              membership.id !== lead.teamId ||
-              membership.name !== entry.reservation.nativeName ||
-              !['provisioning', 'running', 'inactive'].includes(row.status as string) ||
-              entry.agent !== undefined
+              registry?.get(agent.id) !== agent ||
+              entry.agent !== undefined ||
+              agent.session.header.origin !== 'subagent' ||
+              agent.session.header.parentSession !== lead.agent.id
             ) {
               throw new TeamDriverError('teamstage-member-identity-unavailable')
             }
-            if (TEAM_MEMBER_TOOLS.some(name => !agent.ctx.tools.get(name, agent))) throw new TeamDriverError('teamstage-tools-unavailable')
+            // At this stage Team entries are registered globally but the tree's
+            // enabled set is not attached until subagent/start. Scoped-only hosts
+            // must already expose the actual child registrations.
+            const tools = agent.ctx.tools
+            if (TEAM_MEMBER_TOOLS.some(name => !tools.getRegistration(name, agent) && !tools.getRegistration(name)))
+              throw new TeamDriverError('teamstage-tools-unavailable')
             entry.agent = agent
             const activity = this.observations.bind(record.runId, attemptId, entry.reservation.memberId, agent.id)
             entry.scope = installTeamMemberScope(agent, {
@@ -189,7 +190,7 @@ export class TeamStageDriver {
           const declaration = config.members[index]!
           const resource = prepared.members[index]!
           await assertDispatch()
-          const roster = adapter.listMembers(lead)
+          const roster = await adapter.listMembers(lead, signal)
           if (roster.some(row => row.name === entry.reservation.nativeName)) throw new TeamDriverError('teamstage-native-name-collision')
           const addresses = pending.map(member => ({ logicalName: member.reservation.logicalName, nativeName: member.reservation.nativeName }))
           const instructions = [
@@ -215,14 +216,20 @@ export class TeamStageDriver {
             memberName: entry.reservation.nativeName,
             effect: async () =>
               await Promise.race([
-                adapter.spawnTeammate(lead, {
-                  name: entry.reservation.nativeName,
-                  description: declaration.description,
-                  context: declaration.context,
-                  provider: this.providers[declaration.context] ?? (declaration.context === 'fresh' ? 'spawn' : 'fork'),
-                  prompt: [{ type: 'text', text: instructions }],
-                  signal
-                }),
+                adapter
+                  .spawnTeammate(lead, {
+                    childId: entry.childId,
+                    name: entry.reservation.nativeName,
+                    description: declaration.description,
+                    context: declaration.context,
+                    provider: this.providers[declaration.context] ?? (declaration.context === 'fresh' ? 'spawn' : 'fork'),
+                    prompt: [{ type: 'text', text: instructions }],
+                    signal
+                  })
+                  .catch((error: unknown) => {
+                    if (error instanceof TeamIdentityUnavailableError) throw new TeamDriverError('teamstage-member-identity-unavailable')
+                    throw error
+                  }),
                 stopped
               ]),
             result: value => {
@@ -252,7 +259,8 @@ export class TeamStageDriver {
           if (result.status !== 'fulfilled') throw new TeamDriverError('teamstage-quiescence-unverified')
           const capture = result.value
           await assertDispatch()
-          const row = adapter.listMembers(lead).find(row => row.id === entry.agent!.id && row.name === entry.reservation.nativeName)
+          await Promise.race([adapter.waitForSettlement(lead, entry.childId), stopped])
+          const row = (await adapter.listMembers(lead, signal)).find(row => row.id === entry.agent!.id && row.name === entry.reservation.nativeName)
           if (row?.status !== 'inactive') throw new TeamDriverError('teamstage-quiescence-unverified')
           entry.scope!.assertQuiescent()
           await this.store.upsertTeamMember(record.runId, {

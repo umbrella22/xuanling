@@ -235,8 +235,8 @@ export async function cancelOwnedTeamStage(args: OwnedTeamCancellationArgs): Pro
 
   let runningObserved = false
   try {
-    for (const name of targets.names) {
-      const result = await args.adapter.interrupt(args.lead, name)
+    for (const [index, name] of targets.names.entries()) {
+      const result = await args.adapter.interrupt(args.lead, name, targets.childSessionIds[index]!)
       if (result === null || typeof result !== 'object' || !['running', 'inactive'].includes(result.previousStatus)) {
         throw new TeamCancellationError('native interrupt returned an invalid status')
       }

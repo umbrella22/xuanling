@@ -54,7 +54,7 @@ const report = {
   started_at: new Date().toISOString(),
   node: process.version,
   invocation: {
-    command: 'node --experimental-transform-types --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/artifact-slot-lifecycle.mjs --report-dir docs/validation/blueprint/current/w1',
+    command: 'node --import ./integrations/deepseek-harness/xuanling-blueprint/scripts/test-tsx-register.mjs test/blueprint/capabilities/artifact-slot-lifecycle.mjs --report-dir docs/validation/blueprint/current/w1',
     argv: process.argv.slice(2),
     reportDir: REPORT_DIR,
     reportPath: REPORT_PATH
@@ -63,7 +63,7 @@ const report = {
     stub_oracle: true,
     real_host_gate: 'not-run',
     real_host_receipt: null,
-    required_host_version: '>=0.2.1-alpha.5',
+    required_host_version: '^0.4.0-rc.1',
     stub_green_does_not_prove_real_host: true
   },
   green: {},

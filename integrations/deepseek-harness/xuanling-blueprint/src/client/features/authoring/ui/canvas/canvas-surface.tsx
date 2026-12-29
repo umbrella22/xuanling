@@ -10,7 +10,7 @@ import type { CollisionProjection } from '../../logic/graph/layout-collisions.ts
 import { applyCanvasNodeChanges, applyCanvasEdgeSelection } from '../../logic/graph/flow-interactions.ts'
 import type { CanvasInteractions } from '../../logic/graph/flow-interactions.ts'
 import { connectionNotice } from '../../../../shared/contracts/view-contract.ts'
-import { flowAriaLabels } from '../../presenters/canvas-presentation.ts'
+import { editorFitPadding, flowAriaLabels } from '../../presenters/canvas-presentation.ts'
 import type { BlueprintLocaleKey, BlueprintLocaleProps } from '../../../../shared/i18n/locales.ts'
 import type { BuiltinNodeKind } from '../../logic/graph/node-catalog.ts'
 import type { ViewportBinding, ViewportState } from '../../logic/graph/viewport-state.ts'
@@ -210,7 +210,7 @@ export function CanvasSurface({
           <button
             type={'button'}
             onClick={() => {
-              if (flow) void flow.fitView({ nodes: collision.nodeIds.map(id => ({ id })), duration: 0, padding: 0.2 })
+              if (flow) void flow.fitView({ nodes: collision.nodeIds.map(id => ({ id })), duration: 0, padding: editorFitPadding })
             }}
           >
             {t('layout.locate')}
@@ -235,7 +235,7 @@ export function CanvasSurface({
             maxZoom={3}
             fitView={false}
             defaultViewport={prefs.viewport}
-            fitViewOptions={{ padding: 0.2 }}
+            fitViewOptions={{ padding: editorFitPadding }}
             deleteKeyCode={null}
             panOnDrag={spacePan || prefs.mode === 'pan' ? [0, 1] : [1]}
             panActivationKeyCode={'Space'}
@@ -261,7 +261,7 @@ export function CanvasSurface({
             }}
             onNodesChange={changes => {
               if (workspace.editor !== editor) return
-              const actual = changes.filter(change => 'id' in change && editor.nodes.some(node => node.id === change.id))
+              const actual = Array.from(changes).filter(change => 'id' in change && editor.nodes.some(node => node.id === change.id))
               const gesture = interactions.gesture
               const move = actual.find(change => change.type === 'position' && change.position && gesture?.kind === 'drag' && gesture.positions.has(change.id))
               if (move?.type === 'position' && move.position && gesture?.kind === 'drag') {

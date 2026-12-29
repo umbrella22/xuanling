@@ -1,10 +1,10 @@
+import { fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 // SOURCE-only public factory contract tests. Registry doubles are not live evidence.
 // No lib import, provider request, key, profile, or build is involved.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintAgentExecutor } from '../../src/host/agent-executor.ts'
 
 const spec = (attemptId = 'attempt-source') => ({
@@ -29,7 +29,7 @@ function registry({ reason = { kind: 'completed' }, beforePublish, hanging = fal
           return () => {}
         }
       })
-      new ToolRuntime(ctx, { mode: 'native' })
+      fixtureTools(ctx)
       const call = { options, disposed: false, cancelled: false, events: [] }
       const idle = Promise.withResolvers()
       let running = false
@@ -205,17 +205,17 @@ test('execution deadline preserves typed timeout only after quiescence and dispo
   assert.equal(config.reads(), 1)
 })
 
-test('public createAgent compatibility path receives the same detached default route', async () => {
+test('the registry create method keeps its receiver and the detached default route', async () => {
   const selected = { provider: 'provider-source', model: 'current-model', reasoningEffort: 'high' }
   const config = defaults(selected),
     h = registry()
-  const legacy = {
-    createAgent(ownerCtx, options) {
-      assert.equal(ownerCtx, config.ctx)
+  const factory = {
+    create(options) {
+      assert.equal(this, factory)
       return h.host.create(options)
     }
   }
-  const result = await new BlueprintAgentExecutor(config.ctx, legacy).execute(spec())
+  const result = await new BlueprintAgentExecutor(config.ctx, factory).execute(spec())
   assert.deepEqual(h.calls[0].options.agentOptions, selected)
   assert.equal(config.reads(), 1)
   assert.equal(result.outcome.kind, 'succeeded')

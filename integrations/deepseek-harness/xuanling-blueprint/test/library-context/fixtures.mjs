@@ -1,3 +1,4 @@
+import { fixtureWorkspaces, fixtureTools, dispatchTool } from '../runtime-contracts/dsh-fixture.mjs'
 /**
  * Shared fixtures for the workspace-library contract tests.
  *
@@ -6,7 +7,6 @@
  * They never read the real user profile.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,10 +61,13 @@ export async function libraryFixture(t, options = {}) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${profile}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  const tools = new ToolRuntime(ctx, { mode: 'native' })
-  ctx.provide('workspaceRegistry', {
-    list: () => workspaces.map(workspace => ({ id: workspace.id, path: paths.get(workspace.id), title: workspace.title, sessionIds: [] }))
-  })
+  const tools = fixtureTools(ctx)
+  ctx.provide(
+    'workspaceRegistry',
+    fixtureWorkspaces({
+      list: () => workspaces.map(workspace => ({ id: workspace.id, path: paths.get(workspace.id), title: workspace.title, sessionIds: [] }))
+    })
+  )
   if (options.noDefaultWorkspace !== false) {
     ctx.provide('workspaceController', { initializeDefault: async () => undefined })
   }
@@ -82,7 +85,7 @@ export async function libraryFixture(t, options = {}) {
 
   let call = 0
   const dispatch = (name, args, sessionId = 'fixture-session', signal = new AbortController().signal) =>
-    tools.execute({
+    dispatchTool(tools, {
       name,
       arguments: args,
       callId: `library-${++call}`,

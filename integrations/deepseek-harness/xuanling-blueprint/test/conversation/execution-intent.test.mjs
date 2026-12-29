@@ -1,3 +1,4 @@
+import { fixtureWorkspaces, fixtureTools, dispatchTool } from '../runtime-contracts/dsh-fixture.mjs'
 /**
  * T05 (C-05): design requests stop at a plan; execute requests continue to a
  * real Run or report the typed blocker. Host approval is never bypassed.
@@ -9,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 
 const candidate = () => ({
@@ -29,8 +29,8 @@ async function fixture(t, { target = true, approval, bound = true } = {}) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${join(root, 'profile')}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  const tools = new ToolRuntime(ctx, { mode: 'native' })
-  if (bound) ctx.provide('workspaceRegistry', { list: () => [{ id: 'ws-a', path: workspace, title: 'Alpha', sessionIds: ['session-a'] }] })
+  const tools = fixtureTools(ctx)
+  if (bound) ctx.provide('workspaceRegistry', fixtureWorkspaces({ list: () => [{ id: 'ws-a', path: workspace, title: 'Alpha', sessionIds: ['session-a'] }] }))
   else ctx.provide('workspaceRegistry', { list: () => [] })
   const live = {
     id: 'session-a',
@@ -56,7 +56,7 @@ async function fixture(t, { target = true, approval, bound = true } = {}) {
     rmSync(root, { recursive: true, force: true })
   })
   let call = 0
-  const dispatch = (name, args) => tools.execute({ name, arguments: args, callId: `intent-${++call}`, signal: new AbortController().signal, agent: live })
+  const dispatch = (name, args) => dispatchTool(tools, { name, arguments: args, callId: `intent-${++call}`, signal: new AbortController().signal, agent: live })
   return { ctx, service: ctx.blueprint, dispatch, root, workspace, approvals: () => approvals }
 }
 

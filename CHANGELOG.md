@@ -4,6 +4,33 @@ All notable release changes are recorded here. XuanLing uses immutable release
 tags and publishes the launcher, native packages, DeepSeek Harness bundles, and
 ZCode projection from the same source commit.
 
+## 0.13.0 - 2026-12-29
+
+### Breaking changes
+
+- XuanLing plugins now target DSH `^0.4.0-rc.1` on Node `^24.22.3 || >=26.13.1`.
+  Update the host before upgrading the plugins. The development fixture uses
+  DSH 0.4.0-rc.1, Cordis 4.3, PI 1.12, React Flow 13 and Vite+ 1.12.
+- The filesystem replacement operates inside eligible local coding Agents,
+  not by disabling Host tools. Set `XUANLING_WORKSPACE_ROOT` to the intended
+  local project and start a fresh session. Other workspaces keep native tools.
+- TeamStage uses built-in Agent Teams and managed subagent activations. Enable
+  Agent Teams for the root session; remove the retired experimental team profile.
+- The optional native DSH worker has a separate isolation requirement: only
+  the exact 0.4.0-rc.1 CLI on macOS arm64 is qualified for private continuation.
+- Source builds require Rust 1.101.0. The release tooling uses npm 12.2.3 and
+  pnpm 12.31.0. The toolkit now uses walkdir 3 and windows-sys 0.101.
+
+### Changes
+
+- The MCP v3 tool catalog remains unchanged. File edits now use a single
+  Rust planner, return conflict positions and support verified, reversible
+  change sets in the scoped DSH integration. Recovery is session- and process-local.
+- UTF-8 line windows stream through a whole-file digest. File observation no
+  longer requires sending the whole file across the bridge for a short range.
+- Additive catalogs support paged, bilingual discovery and atomic activation
+  by name list or capability group. Memory-only installations retain nine tools.
+
 ## 0.12.0 - 2026-12-02
 
 ### Breaking changes

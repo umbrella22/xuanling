@@ -552,14 +552,14 @@ test('execution sync C-02: only the requested target owner switches its persiste
       return true
     }
   }
-  f.props.openView = (view, focus) => activated.push([view, focus])
+  f.props.selectChat = () => activated.push('chat')
   f.render()
   f.effects()
   assert.deepEqual(activated, [], 'the source Blueprint tab must remain selected')
   f.props.sessionId = 'target-child'
   f.render()
   f.effects()
-  assert.deepEqual(activated, [['chat', '']], 'the target Conversation owner activates its registered native Chat view')
+  assert.deepEqual(activated, ['chat'], 'the target Conversation owner activates its registered native Chat view')
   assert.deepEqual(consumed, [['target-child', 1]])
   f.render()
   f.effects()

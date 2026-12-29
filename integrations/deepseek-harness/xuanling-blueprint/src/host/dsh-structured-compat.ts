@@ -3,7 +3,7 @@
  * Revision: 5badb15009ae1756c3afe0ae0cef1faafc290ccc
  * Original body SHA256: 0c911d97ef20b7f18509d7a3e49b0000da1d723aa6e77060161c1ff311596975
  * Copyright (c) 2026 DeepSeek. MIT; see THIRD-PARTY-NOTICES.md.
- * Only this attribution header is added; the upstream body is unchanged.
+ * Adapted for DSH 0.4: use the report prompt slot and enclosing call token.
  */
 /**
  * Child-scoped structured-output tool, prompt instruction, terminal guard, and authoritative
@@ -105,7 +105,7 @@ export function attachStructuredRuntime(childCtx: Context, schema: ObjectJsonSch
 
   childCtx.systemPrompt.section({
     name: `tool:${STRUCTURED_OUTPUT_TOOL}`,
-    order: childCtx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+    order: childCtx.systemPrompt.getSectionOrder('TOOL_REPORT'),
     text: STRUCTURED_OUTPUT_INSTRUCTION,
   })
 
@@ -132,7 +132,7 @@ export function attachStructuredRuntime(childCtx: Context, schema: ObjectJsonSch
       } else {
         /* v8 ignore else -- PTC mode serializes sub-dispatches, so the guard blocks every later supported call */
         if (captured === undefined && pending === undefined) {
-          pending = { parent: exec.parent, value: entry.value }
+          pending = { parent: exec.parent.token, value: entry.value }
         }
       }
       return

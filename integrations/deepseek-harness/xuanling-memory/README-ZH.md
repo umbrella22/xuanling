@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 **XuanLing Memory v2 在 DeepSeek Harness 上的推荐 bundle：在 DSH 原生工具之外
-增加九个 proposal-first 记忆工具。** Package：`@xuanling-rs/xuanling-dsh-memory@0.12.0`。
+增加九个 proposal-first 记忆工具。** Package：`@xuanling-rs/xuanling-dsh-memory@0.13.0`。
 
 ## 这是什么
 
@@ -28,19 +28,19 @@ pending，直到 review 激活或拒绝；server 不会声称这次评审由真�
 ## 环境要求
 
 - 已安装 DSH，并使用内置的 `web` 或 `headless` profile。
-- Node.js 22.14 或更高版本。
-- DSH 在 `0.2.1-rc.2` 能力频道上提供 `@deepseek-ai/dsh-mcp-client`。
+- Node.js `^24.22.3 || >=26.13.1`。
+- DSH `^0.4.0-rc.1` 提供 `@deepseek-ai/dsh-mcp-client`。
 - macOS ARM64、glibc 2.35+ 的 Linux x64，或带 MSVC runtime 的 Windows x64。
 
 ## 安装
 
 ```sh
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-memory@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-memory@0.13.0
 ```
 
 内置 headless profile 使用 `--profile headless`。自定义的新 profile 名称只会从
 base bundle 起步，本身不是可运行的 Web 或 Headless 应用。该命令会把
-`@xuanling-rs/xuanling-mcp@0.12.0` 装进该 profile；不需要全局 npm package 或
+`@xuanling-rs/xuanling-mcp@0.13.0` 装进该 profile；不需要全局 npm package 或
 `npx`。
 
 ## 快速开始
@@ -66,8 +66,9 @@ base bundle 起步，本身不是可运行的 Web 或 Headless 应用。该命�
 - scope 分为 global、project（`project_id`）或 workspace（`project_id` +
   `workspace_id`）；只有明确要求时才沿祖先 scope 检索。
 - `memory_review` 需要用户指名提案的显式决定；未评审的候选提案是合法终态。
-- 模型可见面：起初只有 `mcp_catalog__xuanling`；检索它，每次调用只激活一个精确
-  raw name。
+- 起初只有 `mcp_catalog__xuanling`；可用 `activate` 激活单个精确 raw name，
+  用 `activate_many` 激活多个，或用 `activate_group: "memory"` 激活全部九项。
+  仅搜索“搜索记忆”等别名不会激活工具或执行评审。
 - 单次工具调用预算 120 秒。模型可见工具名是 `mcp__xuanling__*`。
 
 ## 限制与安全边界
@@ -81,13 +82,12 @@ base bundle 起步，本身不是可运行的 Web 或 Headless 应用。该命�
 
 ## 排错
 
-- **只看到 `mcp_catalog__xuanling`。** 正常。检索它并激活精确 raw name，每次
-  一个。
+- **只看到 `mcp_catalog__xuanling`。** 正常。检索目录并按需激活 Memory 工具。
 - **激活后工具没出现。** 使用不带 `mcp__xuanling__` 前缀的精确 raw name；激活
   不会跨重启保留。
 - **候选提案一直未生效。** 它在等待评审；只有用户显式决定后才调用
   `memory_review`。
-- **启动失败。** 检查 Node.js 22.14+、平台支持，并重装精确的 `0.12.0` 版本；
+- **启动失败。** 检查 Node.js `^24.22.3 || >=26.13.1`、平台支持，并重装精确的 `0.13.0` 版本；
   移除其他 XuanLing runtime bundle。
 
 ## 链接

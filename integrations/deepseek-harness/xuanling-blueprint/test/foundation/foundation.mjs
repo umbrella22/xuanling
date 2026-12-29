@@ -3,11 +3,12 @@
 // is really a module/compile error, a silently skipped case, or an undefined
 // resolution must all fail this suite.
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export async function getCases(helpers) {
   const { runCases, makeIsolatedHome, assertAllowedNpmCwd, scanForSecrets, packageRoot, repoRoot } = helpers
+  const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
   const cases = []
 
   // ── runner classification meta-tests ────────────────────────────────────
@@ -157,7 +158,7 @@ export async function getCases(helpers) {
       const mod = await import(libIndex)
       const service = new mod.default(new Context())
       const value = await service.ping()
-      return value?.status === 'ok' && value?.service === '@xuanling-rs/xuanling-dsh-blueprint' && value?.version === '0.10.0'
+      return value?.status === 'ok' && value?.service === '@xuanling-rs/xuanling-dsh-blueprint' && value?.version === manifest.version
     }
   })
 
@@ -213,7 +214,11 @@ export async function getCases(helpers) {
       assertAllowedNpmCwd(packageRoot)
       const res = spawnSync('npm', ['pack', '--dry-run', '--json'], { cwd: packageRoot, encoding: 'utf8', timeout: 120_000 })
       if (res.status !== 0) throw new Error(`npm pack --dry-run failed: ${res.stderr.slice(0, 200)}`)
-      const packed = JSON.parse(res.stdout)[0]
+      const packages = JSON.parse(res.stdout)
+      const packed = packages[manifest.name]
+      if (Object.keys(packages).length !== 1 || packed?.name !== manifest.name || packed.version !== manifest.version) {
+        throw new Error('npm pack did not return the current Blueprint package identity')
+      }
       const paths = packed.files.map(f => f.path)
       const required = ['package.json', 'cordis.patch.yml', 'LICENSE', 'README.md', 'lib/index.js', 'lib/client.js', 'lib/typert.host.js']
       const forbidden = paths.filter(

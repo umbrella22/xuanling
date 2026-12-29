@@ -1,18 +1,11 @@
-/** Optional native Agent Teams boundary for W2.
- *
- * This module is intentionally structural: the experimental Team package is
- * feature-detected from the host Context and is never imported or mounted by
- * the blueprint plugin. Every operation receives the exact live Agent object
- * used as the Team authority credential.
- */
+/** DSH 0.4: Team owns the shared task board. The subagent tree owns identity,
+ * addressed messages, activations, and cancellation. Never drain a whole tree
+ * to settle one Blueprint stage. */
+import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-
-export interface TeamMembershipLike {
-  readonly root: Agent
-  readonly id: string
-  readonly role: 'lead' | 'teammate'
-  readonly name: string
-}
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SubagentActivation, SubagentRuntime } from '@deepseek-ai/dsh-subagent'
 
 export type TeamTaskAction = 'claim' | 'release' | 'edit' | 'set_dependencies' | 'complete' | 'reopen' | 'reassign' | 'delete'
 
@@ -35,6 +28,7 @@ export interface TeamUpdateTaskRequest {
 }
 
 export interface TeamSpawnTeammateRequest {
+  childId?: string
   name: string
   description: string
   prompt: readonly unknown[]
@@ -50,29 +44,15 @@ export interface TeamSendMessageRequest {
 }
 
 export interface TeamServiceLike {
-  membership(agent: Agent): TeamMembershipLike
-  tryMembership?(agent: Agent): TeamMembershipLike | undefined
-  listMembers(agent: Agent): readonly Record<string, unknown>[]
-  spawnTeammate(caller: Agent, request: TeamSpawnTeammateRequest): Promise<unknown>
-  sendMessage(caller: Agent, request: TeamSendMessageRequest): Promise<unknown>
+  isEnabled(agent: Agent): boolean
   createTask(caller: Agent, request: TeamCreateTaskRequest): Promise<Record<string, unknown>>
   getTask(caller: Agent, id: string): Record<string, unknown>
   listTasks(caller: Agent): readonly Record<string, unknown>[]
   updateTask(caller: Agent, request: TeamUpdateTaskRequest): Promise<Record<string, unknown>>
-  waitForChange(caller: Agent, timeoutMs: number, signal: AbortSignal): Promise<unknown>
-  interrupt(caller: Agent, targetName: string): { previousStatus: 'running' | 'inactive' }
-}
-
-/** Public subagent lifecycle boundary used for exact continuation release. */
-export interface TeamSubagentServiceLike {
-  drainChildren?(parent: Agent, childIds: readonly string[]): Promise<void>
 }
 
 export interface TeamHostContext {
-  readonly agentTeams?: TeamServiceLike
-  readonly agents?: { get(id: string): Agent | undefined }
-  readonly subagents?: TeamSubagentServiceLike
-  get?(key: string): unknown
+  get(key: string): unknown
 }
 
 export class TeamCapabilityUnavailableError extends Error {
@@ -91,119 +71,112 @@ export class TeamIdentityUnavailableError extends Error {
   }
 }
 
-function hostValue(ctx: TeamHostContext, key: string): unknown {
-  // Cordis service properties require a declared dependency. Optional native
-  // capabilities use the public Context.get lookup so ordinary no-Team runs
-  // do not acquire a mandatory injection or read an undeclared property.
-  if (typeof ctx.get === 'function') {
-    try {
-      return ctx.get(key)
-    } catch {
-      return undefined
-    }
-  }
-  if (key === 'agentTeams' && ctx.agentTeams !== undefined) return ctx.agentTeams
-  if (key === 'agents' && ctx.agents !== undefined) return ctx.agents
-  if (key === 'subagents' && ctx.subagents !== undefined) return ctx.subagents
-  return undefined
-}
-
 export function resolveTeamService(ctx: TeamHostContext): TeamServiceLike {
-  const value = hostValue(ctx, 'agentTeams')
-  if (value === undefined || value === null || typeof value !== 'object') throw new TeamCapabilityUnavailableError()
-  const service = value as Partial<TeamServiceLike>
+  const board = ctx.get('agentTeams') as Partial<TeamServiceLike> | undefined
   if (
-    typeof service.membership !== 'function' ||
-    typeof service.listMembers !== 'function' ||
-    typeof service.spawnTeammate !== 'function' ||
-    typeof service.sendMessage !== 'function' ||
-    typeof service.createTask !== 'function' ||
-    typeof service.getTask !== 'function' ||
-    typeof service.listTasks !== 'function' ||
-    typeof service.updateTask !== 'function' ||
-    typeof service.waitForChange !== 'function' ||
-    typeof service.interrupt !== 'function'
+    !board ||
+    typeof board.isEnabled !== 'function' ||
+    typeof board.createTask !== 'function' ||
+    typeof board.getTask !== 'function' ||
+    typeof board.listTasks !== 'function' ||
+    typeof board.updateTask !== 'function'
   ) {
     throw new TeamCapabilityUnavailableError()
   }
-  return service as TeamServiceLike
+  return board as TeamServiceLike
 }
 
-function isExactLiveAgent(ctx: TeamHostContext, agent: Agent): boolean {
-  const registry = hostValue(ctx, 'agents') as { get(id: string): Agent | undefined } | undefined
-  // DSH's public Agent contract exposes only `id`.  Do not infer identity
-  // through a private session field or a descriptor-child/session surrogate.
-  const agentId = agent.id
-  if (registry === undefined || typeof agentId !== 'string' || agentId.length === 0) return false
-  return registry.get(agentId) === agent
-}
-
+type Tree = Pick<SubagentRuntime, 'rootOf' | 'listDescendants' | 'startActivation' | 'resolveName' | 'sendMessage' | 'interrupt'>
 export interface LeadHandle {
   readonly service: TeamServiceLike
+  readonly tree: Tree
   readonly agent: Agent
-  readonly membership: TeamMembershipLike
   readonly teamId: string
 }
+
+// Cancellation can arrive through another adapter instance. Keep receipts only
+// for the exact root Agent and only until its child finishes teardown.
+const inflight = new WeakMap<Agent, Map<string, SubagentActivation>>()
 
 export class TeamNativeAdapter {
   constructor(readonly context: TeamHostContext) {}
 
-  /** Resolve only an exact live root Lead; no session-id or origin inference. */
+  private agent(id: string) {
+    return (this.context.get('agents') as { get(id: string): Agent | undefined } | undefined)?.get(id)
+  }
+
   lead(agent: Agent): LeadHandle {
-    if (!isExactLiveAgent(this.context, agent)) throw new TeamIdentityUnavailableError('caller Agent is stale or absent from the live registry')
+    if (!agent.id || this.agent(agent.id) !== agent) throw new TeamIdentityUnavailableError()
     const service = resolveTeamService(this.context)
-    let membership: TeamMembershipLike | undefined
+    const tree = this.context.get('subagents') as Tree | undefined
+    if (!tree || typeof tree.rootOf !== 'function') throw new TeamCapabilityUnavailableError()
     try {
-      membership = service.tryMembership?.(agent) ?? service.membership(agent)
+      if (tree.rootOf(agent) !== agent || !service.isEnabled(agent)) throw new TeamIdentityUnavailableError()
     } catch {
       throw new TeamIdentityUnavailableError()
     }
-    if (
-      membership === undefined ||
-      membership.root !== agent ||
-      membership.role !== 'lead' ||
-      typeof membership.id !== 'string' ||
-      membership.id.length === 0
-    ) {
-      throw new TeamIdentityUnavailableError()
-    }
-    return { service, agent, membership, teamId: membership.id }
+    return { service, tree, agent, teamId: agent.id }
   }
 
-  /** Revalidate a handle before every native operation. A LeadHandle is an
-   * authorization capability, but it is still rejected when its exact Agent
-   * object or Team membership has gone stale. Cordis may return a fresh
-   * traceable proxy for the same service on each lookup, so service object
-   * identity is intentionally not part of this check. */
   private exactLead(lead: LeadHandle): LeadHandle {
-    if (!isExactLiveAgent(this.context, lead.agent)) {
-      throw new TeamIdentityUnavailableError('caller Agent is stale or absent from the live registry')
-    }
-    const service = resolveTeamService(this.context)
-    let membership: TeamMembershipLike | undefined
-    try {
-      membership = service.tryMembership?.(lead.agent) ?? service.membership(lead.agent)
-    } catch {
+    const current = this.lead(lead.agent)
+    if (current.teamId !== lead.teamId) throw new TeamIdentityUnavailableError()
+    return current
+  }
+
+  async listMembers(lead: LeadHandle, signal?: AbortSignal) {
+    const { agent, tree } = this.exactLead(lead)
+    const rows = await tree.listDescendants(agent.id, signal)
+    this.exactLead(lead)
+    return rows
+      .filter(row => row.parentId === agent.id && row.depth === 1)
+      .map(row => {
+        if (row.kind !== 'child') throw new TeamIdentityUnavailableError('cannot inspect direct child')
+        return { id: row.id, name: row.path, status: row.activity, mode: row.mode }
+      })
+  }
+
+  async spawnTeammate(lead: LeadHandle, request: TeamSpawnTeammateRequest) {
+    const { agent, tree } = this.exactLead(lead)
+    const childId = SessionId(request.childId ?? randomUUID())
+    const activation = await tree.startActivation({
+      parent: agent,
+      childId,
+      name: request.name,
+      provider: request.provider,
+      label: request.description,
+      prompt: [...request.prompt] as ContentBlock[],
+      signal: request.signal,
+      delivery: 'caller'
+    })
+    if (
+      activation?.childId !== childId ||
+      activation.name !== request.name ||
+      typeof activation.dispose !== 'function' ||
+      typeof activation.result?.then !== 'function'
+    ) {
+      if (typeof activation?.dispose === 'function') await activation.dispose()
       throw new TeamIdentityUnavailableError()
     }
-    if (membership === undefined || membership.root !== lead.agent || membership.role !== 'lead' || membership.id !== lead.teamId)
-      throw new TeamIdentityUnavailableError()
-    return { service, agent: lead.agent, membership, teamId: membership.id }
+    const active = inflight.get(agent) ?? new Map<string, SubagentActivation>()
+    inflight.set(agent, active)
+    active.set(childId, activation)
+    const release = () => {
+      if (active.get(childId) === activation) active.delete(childId)
+    }
+    void activation.result.then(release, release)
+    if (request.signal.aborted) {
+      await activation.dispose()
+      request.signal.throwIfAborted()
+    }
+    return { member: { id: childId, name: activation.name, status: this.agent(childId)?.status === 'running' ? 'running' : 'inactive' } }
   }
 
-  listMembers(lead: LeadHandle): readonly Record<string, unknown>[] {
-    const exact = this.exactLead(lead)
-    return exact.service.listMembers(exact.agent)
-  }
-
-  async spawnTeammate(lead: LeadHandle, request: TeamSpawnTeammateRequest): Promise<unknown> {
-    const exact = this.exactLead(lead)
-    return await exact.service.spawnTeammate(exact.agent, request)
-  }
-
-  async sendMessage(lead: LeadHandle, request: TeamSendMessageRequest): Promise<unknown> {
-    const exact = this.exactLead(lead)
-    return await exact.service.sendMessage(exact.agent, request)
+  async sendMessage(lead: LeadHandle, request: TeamSendMessageRequest) {
+    const { agent, tree } = this.exactLead(lead)
+    const target = await tree.resolveName(agent, request.target, request.signal)
+    this.exactLead(lead)
+    return { messageId: await tree.sendMessage(agent, target, [...request.content] as ContentBlock[], { signal: request.signal }) }
   }
 
   async createTask(lead: LeadHandle, request: TeamCreateTaskRequest): Promise<Record<string, unknown>> {
@@ -226,46 +199,40 @@ export class TeamNativeAdapter {
     return await exact.service.updateTask(exact.agent, request)
   }
 
-  /**
-   * Release only the canonical direct children selected by the caller. The
-   * Team service's private roster.stopTeammates is deliberately not used;
-   * DSH's public subagent service owns continuation draining.
-   */
-  async drainChildren(lead: LeadHandle, ownedChildSessionIds: readonly string[]): Promise<void> {
-    const exact = this.exactLead(lead)
-    if (!Array.isArray(ownedChildSessionIds)) {
-      throw new TeamIdentityUnavailableError('owned child session ids must be an array')
-    }
-    const childIds = [...ownedChildSessionIds]
-    if (childIds.some(id => typeof id !== 'string' || id.trim().length === 0) || new Set(childIds).size !== childIds.length) {
-      throw new TeamIdentityUnavailableError('owned child session ids must be unique non-empty identities')
-    }
-    if (childIds.length === 0) return
-    let members: readonly Record<string, unknown>[]
-    try {
-      members = exact.service.listMembers(exact.agent)
-    } catch {
-      throw new TeamIdentityUnavailableError('Team roster is unavailable for child identity verification')
-    }
-    const directChildren = new Set(members.filter(member => member.role === 'teammate' && typeof member.id === 'string').map(member => member.id as string))
-    if (childIds.some(id => id === exact.agent.id || !directChildren.has(id))) {
-      throw new TeamIdentityUnavailableError('drain target is not an exact direct child of the Team Lead')
-    }
-    const subagents = hostValue(this.context, 'subagents') as TeamSubagentServiceLike | undefined
-    if (subagents === undefined || typeof subagents.drainChildren !== 'function') {
-      throw new TeamCapabilityUnavailableError('continuation drain capability is unavailable')
-    }
-    await subagents.drainChildren(exact.agent, childIds)
+  async interrupt(lead: LeadHandle, name: string, childId: string) {
+    const member = (await this.listMembers(lead)).find(row => row.id === childId && row.name === name)
+    if (!member || member.mode !== 'continuable') throw new TeamIdentityUnavailableError('not a direct continuable member')
+    const { tree, agent } = this.exactLead(lead)
+    tree.interrupt(member.id, { kind: 'ancestor', agent })
+    return { previousStatus: member.status }
   }
 
-  async waitForChange(lead: LeadHandle, timeoutMs: number, signal: AbortSignal): Promise<unknown> {
-    const exact = this.exactLead(lead)
-    return await exact.service.waitForChange(exact.agent, timeoutMs, signal)
+  async waitForSettlement(lead: LeadHandle, id: string): Promise<void> {
+    const { agent } = this.exactLead(lead)
+    await inflight.get(agent)?.get(id)?.result
   }
 
-  interrupt(lead: LeadHandle, targetName: string): { previousStatus: 'running' | 'inactive' } {
-    const exact = this.exactLead(lead)
-    return exact.service.interrupt(exact.agent, targetName)
+  async drainChildren(lead: LeadHandle, ids: readonly string[]) {
+    const { agent } = this.exactLead(lead)
+    const roster = await this.listMembers(lead)
+    const direct = new Set<string>(roster.filter(row => row.mode === 'continuable').map(row => row.id))
+    if (new Set(ids).size !== ids.length || ids.some(id => !id || !direct.has(id))) throw new TeamIdentityUnavailableError()
+    await Promise.all(
+      ids.map(async id => {
+        const receipt = inflight.get(agent)?.get(id)
+        if (receipt) await receipt.dispose()
+        else {
+          const child = this.agent(id)
+          if (!child) return
+          const { tree } = this.exactLead(lead)
+          if (tree.rootOf(child) !== agent || child.session.header.parentSession !== agent.id) throw new TeamIdentityUnavailableError()
+          await child.whenIdle()
+        }
+      })
+    )
+    const current = await this.listMembers(lead)
+    if (ids.some(id => current.find(row => row.id === id)?.status !== 'inactive'))
+      throw new TeamIdentityUnavailableError('member still active after cancellation')
   }
 }
 

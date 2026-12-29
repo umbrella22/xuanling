@@ -53,7 +53,7 @@ const exactName = (name: unknown): name is string => typeof name === 'string' &&
  * inherited Host registry. Reserved transport/capture tools are not grants. */
 export function resolveEffectiveToolNames(ctx: Context, definition: BlueprintDefinition, node: GraphNode, bindings: ToolBindings = {}): string[] {
   const tools = ctx.get('tools')
-  if (!tools || typeof tools.get !== 'function') throw new ToolBindingUnavailableError()
+  if (!tools || typeof tools.getRegistration !== 'function') throw new ToolBindingUnavailableError()
   const union = new Set<string>()
   for (const id of node.toolsetRefs ?? []) {
     const ref = definition.resources[id]
@@ -61,15 +61,7 @@ export function resolveEffectiveToolNames(ctx: Context, definition: BlueprintDef
     const source = ref.source
     if (source?.kind === 'host' || ref.format === 'mcp-definition') {
       const name = source?.kind === 'host' ? source.id : ref.bindingId
-      if (
-        !exactName(name) ||
-        !name.startsWith('mcp__') ||
-        ref.bindingId !== name ||
-        !tools.get(name) ||
-        typeof tools.schemas !== 'function' ||
-        !tools.schemas().some(schema => schema.name === name)
-      )
-        throw new ToolBindingUnavailableError()
+      if (!exactName(name) || !name.startsWith('mcp__') || ref.bindingId !== name || !tools.getRegistration(name)) throw new ToolBindingUnavailableError()
       union.add(name)
       continue
     }
@@ -77,7 +69,7 @@ export function resolveEffectiveToolNames(ctx: Context, definition: BlueprintDef
     const binding = bindings[ref.bindingId]
     if (!binding || !Array.isArray(binding.tools)) throw new ToolBindingUnavailableError()
     for (const name of binding.tools) {
-      if (!exactName(name) || !tools.get(name)) throw new ToolBindingUnavailableError()
+      if (!exactName(name) || !tools.getRegistration(name)) throw new ToolBindingUnavailableError()
       union.add(name)
     }
   }
@@ -119,8 +111,8 @@ export async function collectPreflight(
       }
     }
   }
-  const registry = ctx.get('agents') as { create?: unknown; createAgent?: unknown } | undefined
-  const factoryReady = typeof registry?.create === 'function' || typeof registry?.createAgent === 'function'
+  const registry = ctx.get('agents')
+  const factoryReady = typeof registry?.create === 'function'
   const tools = ctx.get('tools')
   const needsAgent = definition.graph.nodes.some(node => node.kind === 'agentTask')
   if (needsAgent) {
@@ -160,10 +152,8 @@ export async function collectPreflight(
             !hostId.startsWith('mcp__') ||
             ref.bindingId !== hostId ||
             !registry ||
-            typeof registry.get !== 'function' ||
-            !registry.get(hostId) ||
-            typeof registry.schemas !== 'function' ||
-            !registry.schemas().some(schema => schema.name === hostId)
+            typeof registry.getRegistration !== 'function' ||
+            !registry.getRegistration(hostId)
           )
             throw new Error('host-mcp-unavailable')
         } else throw new Error('host-resource-kind-unavailable')

@@ -40,7 +40,7 @@ export function syntheticPerformanceEvidence() {
     canonicalUnchanged: true
   }
 }
-const environment = { platform: 'darwin/arm64', node: process.version, browser_version: 'synthetic-source-fixture', dsh_version_output: '0.2.1-rc.2' }
+const environment = { platform: 'darwin/arm64', node: process.version, browser_version: 'synthetic-source-fixture', dsh_version_output: '0.4.0-rc.1' }
 
 test('all probe fixtures and the full 200/300/20 performance graph pass the actual production decoder/validator', t => {
   for (const definition of canvasDefinitions()) validateDefinition(decodeDefinition(JSON.stringify(definition)))

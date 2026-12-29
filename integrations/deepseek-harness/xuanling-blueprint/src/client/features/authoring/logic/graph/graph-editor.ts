@@ -30,7 +30,7 @@ import type {
   HistoryEntry,
   NodeMeasurements
 } from './graph-types.ts'
-import { checkConnection, edgeEndpoints, EditorCommandError, nextEdgeId, nextGroupId, nextNodeId, portForEdge } from './graph-commands.ts'
+import { checkConnection, edgeEndpoints, EditorCommandError, nextEdgeId, nextGroupId, nextNodeId } from './graph-commands.ts'
 import { HISTORY_CAP, commitTransaction, pushHistory, redoGraph, restoreGraph, snapshotGraph, undoGraph } from './graph-history.ts'
 import { alignNodes, applyCollisionProjection, defaultLayoutProjection, distributeNodes, placementRects, requireMeasurements } from './graph-layout.ts'
 import { createClipboardFragment, pasteClipboardFragment } from './graph-clipboard.ts'
@@ -100,10 +100,6 @@ export class GraphEditor {
       const message = error instanceof ClipboardError && /\/(x|y)$/.test(error.pointer) ? 'Invalid layout coordinates' : 'presentation-invalid'
       throw new EditorCommandError('presentation-invalid', message)
     }
-  }
-
-  private portFor(edge: EditorEdge, side: 'from' | 'to'): CanvasPort {
-    return portForEdge(this, edge, side)
   }
 
   /** Synchronous savepoints; only outer commit publishes or adds history.

@@ -72,13 +72,16 @@ export function nativeSessionLineage(ctx: LineageHost, source: RunSource, reserv
   }
   return {
     parentSessionId: parent.session.id,
-    setup(child: Agent): AgentSetupCommit {
+    async setup(child: Agent): Promise<AgentSetupCommit> {
       if (child.session.id !== reservedId || child.session.header.origin !== 'subagent' || child.session.header.parentSession !== parentSessionId) {
         throw new NativeSessionLineageError()
       }
       // Agent-created observers, including Team tool installation, must see a
       // non-Team child immediately; a later first-turn descriptor is too late.
       child.session.append('subagent/descriptor', descriptor)
+      // In 0.4, setup runs after Session entry. Await the backend checkpoint
+      // before publishing the Agent, then validate the exact parent at commit.
+      if (ctx.get('sessions')?.get(child.id) === child.session) await flushNativeSession(ctx, child.session)
       return { commit: assertParent }
     },
     async establishCatalog(child: Session, signal: AbortSignal): Promise<void> {

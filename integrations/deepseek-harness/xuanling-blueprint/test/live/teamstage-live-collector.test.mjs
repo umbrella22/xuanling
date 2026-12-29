@@ -121,7 +121,7 @@ test('browser Lead mounts the requested native preset before Agent publication',
         }
       },
       tools: {
-        schemas(scope) {
+        getAll(scope) {
           assert.equal(scope, agent)
           return [{ name: 'write' }]
         }

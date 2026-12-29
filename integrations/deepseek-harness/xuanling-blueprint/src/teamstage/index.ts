@@ -6,7 +6,6 @@ export {
   resolveTeamService,
   type LeadHandle,
   type TeamHostContext,
-  type TeamMembershipLike,
   type TeamServiceLike,
   type TeamCreateTaskRequest,
   type TeamUpdateTaskRequest,

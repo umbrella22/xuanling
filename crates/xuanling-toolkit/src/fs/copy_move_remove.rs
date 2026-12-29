@@ -343,7 +343,7 @@ fn copy_dir_recursive(
                 .with_raw_os_error(e.io_error().and_then(|io| io.raw_os_error())));
             }
         };
-        let rel = dent.path().strip_prefix(from).unwrap_or(dent.path());
+        let rel = dent.path().trim_prefix(from);
         let dest = to.join(rel);
         let ft = dent.file_type();
         if ft.is_dir() {

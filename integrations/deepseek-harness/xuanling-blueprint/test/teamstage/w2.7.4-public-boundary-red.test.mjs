@@ -48,18 +48,7 @@ function makeHarness() {
   let creates = 0
   const tasks = new Map()
   const service = {
-    membership(agent) {
-      return { root: agent, id: 'team-1', role: 'lead', name: 'lead' }
-    },
-    listMembers() {
-      return []
-    },
-    spawnTeammate() {
-      return Promise.resolve({})
-    },
-    sendMessage() {
-      return Promise.resolve({})
-    },
+    isEnabled: () => true,
     createTask(_agent, request) {
       creates += 1
       const task = { id: `task-${creates}`, revision: 1, status: 'pending', subject: request.subject }
@@ -88,7 +77,9 @@ function makeHarness() {
     get creates() {
       return creates
     },
-    ctx: { get: key => (key === 'agents' ? { get: id => agents.get(id) } : key === 'agentTeams' ? service : undefined) }
+    ctx: {
+      get: key => (key === 'agents' ? { get: id => agents.get(id) } : key === 'agentTeams' ? service : key === 'subagents' ? { rootOf: () => lead } : undefined)
+    }
   }
 }
 
@@ -202,7 +193,7 @@ test('W2.7.4 red: settleTerminal cannot settle a Run with an active provisioning
   const h = await fixture(t)
   const bound = await h.store.bindTeamStage(h.runId, {
     stageId: 'work',
-    teamId: 'team-1',
+    teamId: 'lead-session',
     leadSessionId: 'lead-session',
     taskSpecificationFingerprint: request(h.runId).taskSpecificationFingerprint,
     attemptId: h.attempt.attemptId,

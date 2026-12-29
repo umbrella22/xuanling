@@ -7,6 +7,17 @@ import { InspectorSession, renderNodeInspector } from '../../src/client/features
 import { decodeClipboard } from '../../src/client/features/authoring/logic/graph/clipboard.ts'
 import { decodeDefinition, validateDefinition } from '../../src/definition/index.ts'
 import { en } from '../../src/client/shared/i18n/locales.ts'
+import { ModelCatalogController } from '../../src/client/adapters/host/model-catalog.ts'
+
+test('the models namespace supplies the catalog and preserves provider failures without changing saved routes', async () => {
+  const catalog = new ModelCatalogController({ catalog: async () => ({ ok: true, value: modelCatalog }) })
+  await catalog.load()
+  assert.deepEqual(catalog.getSnapshot(), { status: 'ready', value: modelCatalog, error: null })
+  const denied = new ModelCatalogController({ catalog: async () => ({ ok: false, error: { code: 'models/provider-models-unavailable' } }) })
+  await denied.load()
+  assert.equal(denied.getSnapshot().status, 'unavailable')
+  assert.match(denied.getSnapshot().error, /models\/provider-models-unavailable/)
+})
 
 const initial = {
   schemaVersion: 2,

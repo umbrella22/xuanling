@@ -9,7 +9,8 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
+import ToolsService from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { BlueprintService } from '../../src/index.ts'
 import { registerScriptTool } from '../../src/host/tool-adapter.ts'
 import { TYPERT } from '../../src/typert.host.ts'
@@ -30,7 +31,8 @@ function deniedFixture(t) {
       return () => {}
     }
   })
-  const tools = new ToolRuntime(ctx)
+  const tools = new ToolsService(ctx)
+  tools.setRoot(new NativeToolRegistry())
   const denyReason = 'authenticated takeover policy denies blueprint script dispatch'
   const removeGuard = tools.guard(() => denyReason)
   const results = []
@@ -48,21 +50,31 @@ function deniedFixture(t) {
     }
   })
   t.mock.method(tools, 'execute', async exec => {
-    assert.ok(registrations.has(exec.name), 'must exercise registered tool denial, not UNKNOWN_TOOL')
-    assert.equal(typeof exec.arguments, 'object')
+    assert.equal(exec.calls.length, 1)
+    const [call] = exec.calls
+    assert.ok(registrations.has(call.name), 'must exercise registered tool denial, not UNKNOWN_TOOL')
+    assert.deepEqual(JSON.parse(call.arguments), {})
     assert.ok(exec.signal instanceof AbortSignal, 'host ToolExecution requires a real cancellation signal')
     calls.push(exec)
-    const result = await originalExecute.call(tools, exec)
+    const batch = await originalExecute.call(tools, exec)
+    assert.equal(batch.results.length, 1)
+    assert.equal(batch.results[0].callId, call.id)
+    const { result } = batch.results[0]
     results.push(result)
     assert.equal(result.isError, true)
     assert.equal(result.error.message, denyReason, 'real host guard must be the denial cause')
-    return result
+    return batch
   })
   t.after(async () => {
     removeGuard()
     await ctx.fiber.dispose()
   })
   return { ctx, tools, registrations, calls, results, disposals, sentinel, scriptContent }
+}
+
+async function executeRegistered(tools, name, id) {
+  const { results } = await tools.execute({ calls: [{ type: 'tool-call', id, name, arguments: '{}' }], signal: new AbortController().signal })
+  return results[0].result
 }
 
 async function invokeUnderGuard(f, invoke) {
@@ -112,7 +124,7 @@ test('C-07 production adapter direct diagnostic must not execute a script outsid
   })
   try {
     assert.deepEqual(Object.keys(registered).sort(), ['disposer', 'name'], 'ADAPTER_DIRECT_POLICY_BYPASS: there must be no bare execution handle')
-    await invokeUnderGuard(f, () => f.tools.execute({ name: registered.name, arguments: {}, callId: 'takeover-deny', signal: new AbortController().signal }))
+    await invokeUnderGuard(f, () => executeRegistered(f.tools, registered.name, 'takeover-deny'))
     assert.deepEqual(
       { sentinelExists: existsSync(f.sentinel), hostDispatches: f.calls.length, hostDenials: f.results.filter(result => result.isError).length },
       { sentinelExists: false, hostDispatches: 1, hostDenials: 1 },
@@ -142,7 +154,7 @@ test('control: registered production adapter through host tools.execute is denie
   const f = deniedFixture(t)
   const registered = registerScriptTool(f.ctx, { nodeId: 'control', scriptBytes: Buffer.from(f.scriptContent), description: 'Host deny control' })
   try {
-    const result = await f.tools.execute({ name: registered.name, arguments: {}, callId: 'takeover-control', signal: new AbortController().signal })
+    const result = await executeRegistered(f.tools, registered.name, 'takeover-control')
     assert.equal(result.isError, true)
     assert.equal(f.results.length, 1)
     assert.equal(f.calls.length, 1)

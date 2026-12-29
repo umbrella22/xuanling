@@ -9,7 +9,7 @@ Linux x64 (glibc 2.35+) and Windows x64. The launcher installs the matching
 platform package automatically. The bridge remains experimental; publishing
 these packages does not imply acceptance of every worker or controller host.
 
-**0.12.0** implements contract v2 (six tools). The 0.11.2 binary
+**0.13.0** implements contract v2 (six tools). The 0.11.2 binary
 implements contract v1 (four tools). On a running server,
 read `harness_health.bridge_version`, `contract_version` and the capability
 flags rather than inferring behavior from the launcher.
@@ -19,8 +19,8 @@ flags rather than inferring behavior from the launcher.
 Run the v2 server from npm, or inspect the one-shot CLI:
 
 ```sh
-npx @xuanling-rs/harness-bridge@0.12.0 --config /absolute/path/to/bridge-config.json
-npx @xuanling-rs/harness-bridge@0.12.0 run --help
+npx @xuanling-rs/harness-bridge@0.13.0 --config /absolute/path/to/bridge-config.json
+npx @xuanling-rs/harness-bridge@0.13.0 run --help
 ```
 
 To run a local source build:

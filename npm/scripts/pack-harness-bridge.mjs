@@ -7,6 +7,7 @@ import {
   NPM_ROOT,
   currentCommit,
   parseArgs,
+  parsePackResult,
   readJson,
   requiredArg,
   run,
@@ -68,9 +69,7 @@ if (target) {
   expectedFiles = ["bin/harness-bridge.js", "lib/launcher.js", "lib/targets.js", "LICENSE", "README.md", "README-ZH.md", "package.json"];
 }
 const { stdout } = await run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", packDirectory], { cwd: staging });
-const packed = JSON.parse(stdout);
-assert.equal(packed.length, 1);
-const result = packed[0];
+const result = parsePackResult(stdout, target?.packageName ?? launcher.name);
 const files = result.files.map((file) => file.path).sort();
 assert.deepEqual(files, expectedFiles.sort(), "unexpected bridge tarball contents");
 assert.ok(result.unpackedSize < (target ? 64 * 1024 * 1024 : 256 * 1024));

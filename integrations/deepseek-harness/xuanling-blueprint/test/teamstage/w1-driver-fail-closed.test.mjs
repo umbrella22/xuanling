@@ -35,15 +35,13 @@ async function fixture(t) {
   h.ctx.provide(
     'agentTeams',
     Object.fromEntries(
-      ['membership', 'listMembers', 'createTask', 'spawnTeammate', 'sendMessage', 'getTask', 'listTasks', 'updateTask', 'waitForChange', 'interrupt'].map(
-        name => [
-          name,
-          () => {
-            teamEffects.push(name)
-            assert.fail(`unexpected Team effect: ${name}`)
-          }
-        ]
-      )
+      ['isEnabled', 'createTask', 'getTask', 'listTasks', 'updateTask'].map(name => [
+        name,
+        () => {
+          teamEffects.push(name)
+          assert.fail(`unexpected Team effect: ${name}`)
+        }
+      ])
     )
   )
   return { ...h, agentTurns, teamEffects }

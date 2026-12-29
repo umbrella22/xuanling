@@ -1,7 +1,9 @@
-import { createRequire } from 'node:module'
+import { dispatchTool } from '../runtime-contracts/dsh-fixture.mjs'
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted'
+import * as NativeTools from '@deepseek-ai/dsh-tool-registry-native'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SessionQuery from '@deepseek-ai/dsh-session-query'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -14,12 +16,14 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { BlueprintService } from '../../src/index.ts'
 import { provideFixtureWorkingDirectory } from '../runtime-contracts/agent-fixtures.mjs'
 
-const baseRequire = createRequire(import.meta.resolve('@deepseek-ai/dsh-base'))
-const { default: AgentLoop } = await import(baseRequire.resolve('@deepseek-ai/dsh-agent-loop'))
-const { default: SystemPrompt } = await import(baseRequire.resolve('@deepseek-ai/dsh-system-prompt'))
-const { default: ApprovalService } = await import(baseRequire.resolve('@deepseek-ai/dsh-user-approval'))
-const { default: PermissionPresets } = await import(baseRequire.resolve('@deepseek-ai/dsh-permission-presets'))
-const AutoReview = await import(baseRequire.resolve('@deepseek-ai/dsh-experimental-auto-review'))
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import PermissionPresets from '@deepseek-ai/dsh-permission-presets'
+import * as AutoReview from '@deepseek-ai/dsh-experimental-auto-review'
+import TeamService from '@deepseek-ai/dsh-agent-team'
+import * as TeamTools from '@deepseek-ai/dsh-tool-agent-team'
+import * as persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 
 export const toolResponse = (name, args, id = 'call-1') => [
   { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -71,8 +75,9 @@ class PointQuery extends SessionQuery {
 export async function publicHost(t, script) {
   const ctx = new Context()
   const adapter = new ScriptedAdapter(script)
-  for (const service of [LlmRuntime, SessionStore, SessionProjections, SystemPrompt, ToolRuntime, AgentRegistry]) await ctx.plugin(service)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  for (const service of [LlmRuntime, PersistedSessionData, SessionStore, SessionProjections, SystemPrompt, ToolRuntime, NativeTools, AgentRegistry])
+    await ctx.plugin(service)
+  await ctx.plugin(AgentLoop, {})
   ctx.llm.registerAdapter(['managed-fixture'], adapter)
   provideFixtureWorkingDirectory(ctx, process.cwd())
   new PointQuery(ctx)
@@ -94,15 +99,11 @@ export async function workflowHost(
   await h.ctx.plugin(PermissionPresets, {})
   if (auto) await h.ctx.plugin(AutoReview)
   if (team) {
-    const teamRequire = createRequire(import.meta.resolve('@deepseek-ai/dsh-experimental-agent-team-profile/package.json'))
-    const persistence = await import(baseRequire.resolve('@deepseek-ai/dsh-session-persistence-jsonl'))
-    const { default: TeamService } = await import(teamRequire.resolve('@deepseek-ai/dsh-experimental-agent-team'))
-    const TeamTools = await import(teamRequire.resolve('@deepseek-ai/dsh-experimental-tool-agent-team'))
     await h.ctx.plugin(persistence, { root: join(root, 'sessions') })
-    await h.ctx.plugin(TeamService)
+    await h.ctx.plugin(TeamService, { defaultEnabled: true })
     await h.ctx.plugin(TeamTools)
   }
-  const caller = await h.ctx.agentLoop.create(SessionId('workflow-caller'), h.selection)
+  const { agent: caller } = await h.ctx.agents.create({ sessionId: SessionId('workflow-caller'), agentOptions: h.selection })
   h.ctx.permissionPresets.set(caller.session, preset)
   const approvals = []
   h.ctx.on('approval/request', async req => {
@@ -122,6 +123,6 @@ export async function workflowHost(
   }
   let callId = 0
   const dispatch = (name, args, signal = new AbortController().signal) =>
-    h.ctx.tools.execute({ name, arguments: args, agent: caller, signal, callId: `policy-${++callId}` })
+    dispatchTool(h.ctx.tools, { name, arguments: args, agent: caller, signal, callId: `policy-${++callId}` })
   return { ...h, root, caller, approvals, dispatch, service }
 }

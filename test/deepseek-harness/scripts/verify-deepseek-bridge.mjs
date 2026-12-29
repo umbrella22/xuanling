@@ -22,17 +22,13 @@ import { projectInputSchemaForDsh } from "../../../integrations/deepseek-harness
 //      profile, its DSH-only adapter projects those schemas into the harness
 //      vocabulary without changing the canonical server contract.
 //
-//   3. Output schemas split into two paths:
-//      - Advertised schemas using vocabulary outside the harness's enforced
-//        JSON Schema subset ($ref/$defs, ...) hit the bridge's documented
-//        fallback: structuredContent becomes unconstrained and registration
-//        never fails. Safe by construction.
-//      - Advertised schemas INSIDE the subset take the validated path: the
-//        harness enforces them on every successful call's structuredContent
-//        (validateJsonSchemaValue) — a shape drift turns calls into errors.
-//        This verifier ports the harness subset faithfully and, for every
-//        validated-path tool, performs a real call and validates the live
-//        structuredContent against the advertised schema.
+//   3. DSH 0.4 checks successful MCP results against the full advertised
+//      output schema before projecting them to its Tools API. The projection
+//      keeps only the supported JSON Schema subset: $ref/$defs and other
+//      unsupported vocabulary fall back to JsonValue at this second layer.
+//      This dependency-free wire probe checks the subset and exercises each
+//      tool with a retained output schema. The real host probes also exercise
+//      the MCP client’s full-schema validation.
 //
 //   4. Model arguments are forwarded verbatim (JSON.parse of model output):
 //      an object-typed parameter must round-trip as an object WITHOUT any
@@ -54,11 +50,12 @@ const PUBLIC_PREFIX = `mcp__${SERVER_NAME}__`;
 const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 // The canonical fs profile (locked by crates/xuanling-mcp/tests/snapshots/
-// tools-list.json and the npm projection tests): exactly these 16 filesystem
+// tools-list.json and the npm projection tests): exactly these 17 filesystem
 // tools, nothing else — discovery and dispatch are both trimmed server-side.
 const EXACT_FS_PROFILE_TOOLS = [
   "fs_copy",
   "fs_edit",
+  "fs_edit_batch",
   "fs_edit_preview",
   "fs_glob",
   "fs_hash",
@@ -499,13 +496,26 @@ try {
   }
   send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
 
-  const toolsResponse = await request("tools/list", {});
-  if (toolsResponse.error) {
-    throw new Error(`tools/list failed: ${JSON.stringify(toolsResponse)}`);
-  }
-  const tools = toolsResponse.result?.tools ?? [];
+  const tools = [];
+  const seenCursors = new Set();
+  let cursor;
+  do {
+    const page = await request("tools/list", cursor === undefined ? {} : { cursor });
+    if (page.error || !Array.isArray(page.result?.tools)) {
+      throw new Error(`tools/list failed: ${JSON.stringify(page)}`);
+    }
+    tools.push(...page.result.tools);
+    cursor = page.result.nextCursor;
+    if (cursor === undefined) break;
+    if (typeof cursor !== "string" || !cursor || seenCursors.has(cursor)) {
+      throw new Error("tools/list returned an invalid or repeated cursor");
+    }
+    seenCursors.add(cursor);
+  } while (true);
   const toolNames = new Set(tools.map((tool) => tool.name));
-  check("tools listed", tools.length > 0, `${tools.length} tools`);
+  const expectedCount = initialized.result._meta?.["xuanling.tool_count"];
+  check("tools listed", tools.length > 0 && toolNames.size === tools.length && tools.length === expectedCount,
+    `${tools.length} tools, ${toolNames.size} distinct, ${expectedCount} advertised`);
   if (toolProfile === "memory") {
     const expected = [
       "memory_candidate_archive",
@@ -526,7 +536,7 @@ try {
   }
   if (toolProfile === "fs") {
     check(
-      "fs profile exposes the exact 16-tool filesystem family",
+      "fs profile exposes the exact 17-tool filesystem family",
       JSON.stringify([...toolNames].sort()) === JSON.stringify(EXACT_FS_PROFILE_TOOLS),
       `${tools.length} tools: ${[...toolNames].sort().join(", ")}`,
     );
@@ -642,17 +652,13 @@ try {
   check(
     "advertised output schemas classified (fallback or validated)",
     advertised.length === tools.length && advertised.length > 0,
-    `${fallbackPath.length} fallback (subset-rejected, unconstrained structuredContent), ${validatedPath.length} validated (enforced on every call): ${
+    `${fallbackPath.length} fallback (JsonValue projection), ${validatedPath.length} validated (retained Tools schema): ${
       validatedPath.map((tool) => tool.name).join(", ") || "(none)"
     }`,
   );
 
-  // 3b. If ANY advertised schema lands inside the harness subset (validated
-  //     path — enforced on every call), exercise each such tool once and
-  //     validate the live structuredContent against its advertised schema.
-  //     Today every schema carries subset-external vocabulary (schemars'
-  //     $schema root keyword, $defs, $ref) and the bridge takes the fallback
-  //     path for all of them; this branch is the tripwire for schema drift.
+  // 3b. Exercise each tool with a retained schema. A projection fallback
+  //     does not exempt MCP results from the bridge’s own wire checks.
   const exerciseProblems = [];
   const validated = new Map(); // tool name -> live structuredContent
   if (validatedPath.length > 0 && !toolNames.has("fs_write_text")) {

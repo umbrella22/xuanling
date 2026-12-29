@@ -107,7 +107,7 @@ test('environment and profile are isolated; key/base/model/protocol never interp
     workspaceRoot: '/isolated/workspace',
     runtimeRoot: '/isolated/runtime',
     observerModule: '/isolated/observer.mjs',
-    toolIds: ['tool-bash']
+    toolIds: ['tool-bash', 'tool-registry-native', 'tool-registry-ptc']
   })
   assert.match(patch, /apiKeyEnv: BP_LIVE_PROVIDER_KEY/)
   for (const name of ['BASE_URL', 'MODEL', 'PROTOCOL']) assert.match(patch, new RegExp(`!!js process.env.BP_LIVE_PROVIDER_${name}`))
@@ -115,6 +115,8 @@ test('environment and profile are isolated; key/base/model/protocol never interp
   assert.equal(patch.includes(synthetic.baseUrl), false)
   assert.match(patch, /plugins: \[\]/)
   assert.match(patch, /id: tool-bash\n  disabled: true/)
+  assert.doesNotMatch(patch, /id: tool-registry-native/)
+  assert.match(patch, /id: tool-registry-ptc\n  disabled: true/)
   assert.match(patch, /id: session-persistence-jsonl\n  disabled: true/)
   assert.match(patch, /workspaceRoot/)
   assert.equal(patch.includes('blueprints'), false)

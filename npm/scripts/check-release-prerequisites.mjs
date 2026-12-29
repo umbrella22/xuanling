@@ -1,4 +1,5 @@
 import { parseArgs, run, stableJson } from "./shared.mjs";
+import { parseViewField } from "./registry-release.mjs";
 
 const PACKAGE_NAMES = Object.freeze([
   "@xuanling-rs/xuanling-mcp",
@@ -26,7 +27,7 @@ for (const name of PACKAGE_NAMES) {
     { allowFailure: true },
   );
   if (lookup.exitCode === undefined) {
-    if (JSON.parse(lookup.stdout) !== name) {
+    if (parseViewField(lookup.stdout, name) !== name) {
       throw new Error(`${name} registry lookup returned unexpected metadata`);
     }
     continue;

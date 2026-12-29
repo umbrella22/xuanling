@@ -21,14 +21,7 @@ export async function getCases(helpers) {
       run: async () => {
         const result = spawnSync(
           process.execPath,
-          [
-            '--experimental-transform-types',
-            '--import',
-            './scripts/test-tsx-register.mjs',
-            '--test',
-            '--test-reporter=tap',
-            'test/runtime/workspace-write-policy.test.mjs'
-          ],
+          ['--import', './scripts/test-tsx-register.mjs', '--test', '--test-reporter=tap', 'test/runtime/workspace-write-policy.test.mjs'],
           { cwd: helpers.packageRoot, encoding: 'utf8', timeout: 60000 }
         )
         const ok = result.status === 0 && /# fail 0\b/.test(result.stdout) && /# skipped 0\b/.test(result.stdout) && /# tests [1-9]\d*/.test(result.stdout)

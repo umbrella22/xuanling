@@ -36,18 +36,7 @@ function makeTeamHarness({ available = true } = {}) {
   let reads = 0
   const tasks = new Map()
   const service = {
-    membership(agent) {
-      return { root: agent, id: 'team-1', role: 'lead', name: 'lead' }
-    },
-    listMembers() {
-      return []
-    },
-    spawnTeammate() {
-      return Promise.resolve({})
-    },
-    sendMessage() {
-      return Promise.resolve({})
-    },
+    isEnabled: () => true,
     createTask(_agent, request) {
       creates++
       const task = { id: `task-${creates}`, revision: 1, status: 'pending', subject: request.subject }
@@ -82,6 +71,7 @@ function makeTeamHarness({ available = true } = {}) {
   }
   const values = new Map([['agents', { get: id => agents.get(id) }]])
   if (available) values.set('agentTeams', service)
+  values.set('subagents', { rootOf: () => lead })
   const ctx = { get: key => values.get(key) }
   return {
     ctx,
@@ -141,7 +131,7 @@ test('W2.6 C-01/C-02 public TeamStage mutation derives Team identity and replays
   const { service, store, runId, harness, stageArgs } = await fixture(t)
   const args = stageArgs(runId)
   const first = await service.startTeamStage(args)
-  assert.equal(first.team.teamId, 'team-1')
+  assert.equal(first.team.teamId, 'lead-session')
   assert.equal(first.team.leadSessionId, 'lead-session')
   assert.equal(first.team.taskId, first.task.id)
   assert.equal(first.replayed, false)
@@ -149,7 +139,7 @@ test('W2.6 C-01/C-02 public TeamStage mutation derives Team identity and replays
   assert.equal(replay.replayed, true)
   assert.equal(replay.task.id, first.task.id)
   assert.equal(harness.creates, 1)
-  assert.equal((await store.get(runId)).teamStage.teamId, 'team-1')
+  assert.equal((await store.get(runId)).teamStage.teamId, 'lead-session')
 })
 
 test('W2.6 C-08 missing Team capability fails before durable stage binding', async t => {

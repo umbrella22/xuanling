@@ -12,7 +12,7 @@ in-memory job table, request deduplication and active-job limit are scoped to on
 bridge process. The [tool contract](contracts/tools.json) defines the public
 inputs and results.
 
-> The experimental **0.12.0** release implements contract v2 (six tools). The npm **0.11.2** binary implements contract v1 (four tools).
+> The experimental **0.13.0** release implements contract v2 (six tools). The npm **0.11.2** binary implements contract v1 (four tools).
 > Check the running binary with `harness_health`; a source build is not a
 > publication. The [release boundary](RELEASE-BOUNDARY.md) and
 > [host evidence](contracts/host-capabilities.json) distinguish distribution,
@@ -394,7 +394,7 @@ single-turn modes.
 | --- | --- | --- |
 | Codex `0.171.0`, `0.172.0`, `0.173.0` with `ignore_user_config: true` | `--ephemeral`, with private HOME and CODEX_HOME | Private HOME and CODEX_HOME, plugins disabled, exact `exec resume` UUID |
 | Claude Code | `--no-session-persistence` | Unsupported |
-| DSH `0.2.2-rc.5` headless | Private DSH home with transcript, query and projection plugins disabled | Private transcript root and exact `--session-id` |
+| DSH `0.4.0-rc.1` headless | Private DSH home, transcript persistence, search, query, projection and dependent session plugins disabled | Private transcript root and exact `--session-id` |
 | ZCode `0.18.0`, `0.18.3` | Native session DB, storage and logs scoped to the Job | Same private storage with exact `--resume` |
 
 Codex's isolated mode needs provider credentials through an explicit allowlist
@@ -423,7 +423,7 @@ checkout:
 | --- | --- | --- | --- |
 | Codex | `codex-cli 0.165.0-alpha.1.2` | `0.160.0` | Captured success and failure event streams |
 | Claude Code | `2.1.311` | `2.1.0` | Captured auth-failure result only |
-| DSH | `0.2.1` | `0.2.0` | Captured missing-credential turn only |
+| DSH | `0.4.0-rc.1` | `0.4.0-rc.1` | [Isolated native worker with synthetic loopback](evidence/2026-12-29-dsh-0.4.0-rc.1-macos.txt); no signed-in success claim |
 | ZCode | `0.17.0` | `0.17.0` | Captured business-error stderr; live success verified with a personal BigModel coding-plan API-key provider |
 
 The captures in this table describe historical invocations. The isolation

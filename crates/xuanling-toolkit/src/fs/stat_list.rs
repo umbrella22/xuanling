@@ -61,6 +61,34 @@ pub enum EntryKind {
     Other,
 }
 
+impl From<std::fs::FileType> for EntryKind {
+    fn from(ft: std::fs::FileType) -> Self {
+        if ft.is_symlink() {
+            Self::Symlink
+        } else if ft.is_dir() {
+            Self::Directory
+        } else if ft.is_file() {
+            Self::File
+        } else {
+            Self::Other
+        }
+    }
+}
+
+impl From<walkdir::FileType> for EntryKind {
+    fn from(ft: walkdir::FileType) -> Self {
+        if ft.is_symlink() {
+            Self::Symlink
+        } else if ft.is_dir() {
+            Self::Directory
+        } else if ft.is_file() {
+            Self::File
+        } else {
+            Self::Other
+        }
+    }
+}
+
 pub fn fs_stat(ctx: &InvocationContext, req: &FsStatRequest) -> Result<FsStatResult, ToolError> {
     let access = if req.follow_symlinks {
         PathAccess::Read
@@ -74,15 +102,7 @@ pub fn fs_stat(ctx: &InvocationContext, req: &FsStatRequest) -> Result<FsStatRes
         std::fs::symlink_metadata(&path).map_err(|e| map_io_error(&e, "fs.stat", &path))?
     };
 
-    let kind = if meta.file_type().is_symlink() {
-        EntryKind::Symlink
-    } else if meta.is_dir() {
-        EntryKind::Directory
-    } else if meta.is_file() {
-        EntryKind::File
-    } else {
-        EntryKind::Other
-    };
+    let kind = EntryKind::from(meta.file_type());
 
     let symlink_target = if meta.file_type().is_symlink() {
         std::fs::read_link(&path)
@@ -344,6 +364,23 @@ pub fn fs_list(ctx: &InvocationContext, req: &FsListRequest) -> Result<FsListRes
     }
 }
 
+fn collect_entry(p: &Path, kind: EntryKind) -> DirEntry {
+    let symlink_target = if kind == EntryKind::Symlink {
+        std::fs::read_link(p)
+            .ok()
+            .map(|t| t.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    let size = std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
+    DirEntry {
+        path: p.to_string_lossy().into_owned(),
+        kind,
+        size,
+        symlink_target,
+    }
+}
+
 /// Walk the directory according to the request options and collect entries
 /// (plan §7.2). Extracted so the snapshot resume path can skip re-walking.
 fn collect_entries(
@@ -351,37 +388,11 @@ fn collect_entries(
     req: &FsListRequest,
     root: &Path,
 ) -> Result<Vec<DirEntry>, ToolError> {
-    let collect_entry = |p: &Path, ft: std::fs::FileType| -> DirEntry {
-        let kind = if ft.is_symlink() {
-            EntryKind::Symlink
-        } else if ft.is_dir() {
-            EntryKind::Directory
-        } else if ft.is_file() {
-            EntryKind::File
-        } else {
-            EntryKind::Other
-        };
-        let symlink_target = if ft.is_symlink() {
-            std::fs::read_link(p)
-                .ok()
-                .map(|t| t.to_string_lossy().into_owned())
-        } else {
-            None
-        };
-        let size = std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
-        DirEntry {
-            path: p.to_string_lossy().into_owned(),
-            kind,
-            size,
-            symlink_target,
-        }
-    };
-
     // Workspace mode uses a capability-aware traversal that never asks a
     // generic walker to follow a symlink before its target has been checked.
     // Unrestricted mode retains the established ignore/walkdir behavior.
     if ctx.filesystem_scope().is_contained() {
-        return collect_entries_contained(ctx, req, root, &collect_entry);
+        return collect_entries_contained(ctx, req, root);
     }
 
     let mut entries: Vec<DirEntry> = Vec::new();
@@ -411,7 +422,7 @@ fn collect_entries(
                 continue;
             }
             if let Some(ft) = dent.file_type() {
-                entries.push(collect_entry(dent.path(), ft));
+                entries.push(collect_entry(dent.path(), ft.into()));
             }
         }
     } else {
@@ -446,7 +457,7 @@ fn collect_entries(
             if dent.path() == root {
                 continue;
             }
-            entries.push(collect_entry(dent.path(), dent.file_type()));
+            entries.push(collect_entry(dent.path(), dent.file_type().into()));
         }
     }
     Ok(entries)
@@ -459,15 +470,11 @@ fn collect_entries(
 /// symlink's target, and calls `read_dir` on it only after that target remains
 /// inside the configured workspace. Identity tracking also prevents symlink
 /// loops without relying on pathname spelling.
-fn collect_entries_contained<F>(
+fn collect_entries_contained(
     ctx: &InvocationContext,
     req: &FsListRequest,
     root: &Path,
-    collect_entry: &F,
-) -> Result<Vec<DirEntry>, ToolError>
-where
-    F: Fn(&Path, std::fs::FileType) -> DirEntry,
-{
+) -> Result<Vec<DirEntry>, ToolError> {
     use std::collections::HashSet;
 
     let mut entries = Vec::new();
@@ -564,7 +571,7 @@ where
                 continue;
             }
 
-            entries.push(collect_entry(&path, effective_type));
+            entries.push(collect_entry(&path, effective_type.into()));
             if effective_type.is_dir() && depth.saturating_add(1) < max_depth {
                 let identity = directory_identity(&path)
                     .map_err(|error| map_io_error(&error, "fs.list", &path))?;

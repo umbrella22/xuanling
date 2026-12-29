@@ -16,7 +16,7 @@
 
 ## 确定性门禁
 
-从仓库根执行。npm 门禁需要 Rust 1.98、Node.js 22.14+、npm 11.5.1+ 与 `git`；crate 边界
+从仓库根执行。npm 门禁需要 Rust 1.101.0、Node.js `^24.22.3 || >=26.13.1`、npm 12.2.3 与 `git`；crate 边界
 测试会执行 `cargo metadata`，因此 `PATH` 上必须有 Rust 工具链。不需要构建步骤。
 
 ```sh
@@ -48,6 +48,19 @@ node test/deepseek-harness/scripts/verify-deepseek-bridge.mjs \
 node test/deepseek-harness/scripts/verify-deepseek-bridge.mjs \
   --binary target/release/xuanling-mcp \
   --tool-profile memory
+```
+
+### Agent 编辑与恢复
+
+可移植性门禁使用临时项目与编译出的 MCP 服务端，不需要用户 profile 或凭证。
+最后两条命令通过本机 DSH Desktop 创建隔离会话，检查原生与 PTC 作用域、受限 Agent、审批和卸载。
+也可使用冻结安装的 npm 宿主：改用 `node` 运行，传 `--dsh-root test/blueprint/node_modules/@deepseek-ai/dsh`。
+
+```sh
+cargo build --locked -p xuanling-mcp
+node test/host-integration/verify-agent-workflow.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/host-integration/verify-deepseek-filesystem-facade.mjs --dsh-root "$DSH_INSTALL_DIR" --xuanling-mcp-bin target/debug/xuanling-mcp --agent-tools
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/host-integration/verify-dsh-agent-scopes.mjs --dsh-root "$DSH_INSTALL_DIR" --xuanling-mcp-bin target/debug/xuanling-mcp
 ```
 
 ## Host 集成

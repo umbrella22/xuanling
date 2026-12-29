@@ -186,8 +186,10 @@ Keep the source boundary narrow:
 
 Before asking installation questions or changing a profile, confirm that
 `dsh --version`, `node --version`, `npm --version`, and `pnpm --version` are
-available. A missing prerequisite is `host_prerequisite_missing`; report it
-and stop without changing a profile.
+available. Require the selected DSH host to satisfy `^0.4.0-rc.1` and its
+Node runtime to satisfy `^24.22.3 || >=26.13.1`. A missing or incompatible
+prerequisite is `host_prerequisite_missing`; do not mutate the profile or grant
+a version exemption.
 
 Keep these invariants for the entire run:
 
@@ -234,19 +236,15 @@ Use a second single-select `ask_user_question` with stable id
 2. `Full tools + Skills` -> normalized id `full-additive`. It adds the full
    XuanLing catalog behind DSH lazy projection plus Skills while retaining
    DSH's native file tools.
-3. `Legacy replacement compatibility + Skills` -> normalized id
-   `filesystem-replacement`. It updates profiles that already selected the
-   historical package, but now preserves all DSH-native filesystem rows. For a
-   new full-catalog install, recommend `full-additive` instead.
+3. `Scoped editing + Skills` -> normalized id `filesystem-replacement`.
+   In the configured local workspace, eligible coding Agents get exact edits
+   and ChangeSets. Other workspaces and presets retain their native tools.
 
-Every runtime bundle mounts its own `lazy-mcp-client.mjs` wrapper around the
-official bridge. The official bridge still fetches and caches every MCP
-`tools/list` page, while the wrapper initially registers only
-`mcp_catalog__xuanling` and registers one exact `mcp__xuanling__*` definition
-after each activation. Do not replace this with an unverified
-`toolExposure: lazy` option: released DSH bridge schemas do not own that field.
-This is a bundle-owned Host projection policy, not a server profile or
-`list_changed` behavior.
+Only `recommended` and `full-additive` expose `mcp_catalog__xuanling` first.
+They discover every MCP `tools/list` page privately. Activate exact tool
+names or a complete advertised group; new registrations apply on later turns.
+The replacement exposes its own scoped tools, not the raw MCP catalog.
+
 
 The three runtime packages use distinct row ids (`xuanling-memory`,
 `xuanling-tools`, and `xuanling-tools-replace`) so inventory can report an
@@ -262,9 +260,13 @@ Build the fixed query set from the launcher plus the selected preset's two
 equivalent direct argv:
 
 ```text
-npm view <fixed-package-name> dist-tags version --json --registry https://registry.npmjs.org
+npm view <fixed-package-name> dist-tags version engines --json --registry https://registry.npmjs.org
 ```
 
+npm 12 returns an array; require exactly one object for each package.
+Before confirmation, require both selected bundles to declare the compatible
+DSH 0.4 engine range. Reject a mismatched or unpublished build; do not use
+the repository version as a substitute for a released package.
 For all three responses, require `dist-tags.latest` and `version` to be the
 same plain stable `major.minor.patch` value, with no prerelease or build
 suffix. Freeze that value as `resolved_version`; do not query again after
@@ -316,11 +318,10 @@ mismatch). Show all of the following in one final single-select question:
 - each exact spec that will be removed;
 - each exact `package@resolved_version` that will be ensured;
 - whether this is an already-matched verification-only run;
-- for `filesystem-replacement`, that this is a legacy compatibility package
-  which now preserves native `read_image`, observation guards, and editor UI;
-- that the runtime initially exposes `mcp_catalog__xuanling` and activates
-  exact XuanLing tools on demand;
-- that plugin changes require a DSH restart before new tools are visible.
+- for `filesystem-replacement`, that the exact local workspace matters and
+  the scoped facade retains native `read_image`, observation guards and approvals;
+- for the two additive presets, that `mcp_catalog__xuanling` activates tools on demand;
+- that verification requires a newly opened session using the updated plugin graph.
 
 Use stable id `xuanling_install_confirm`, with `Proceed (Recommended)` first
 and `Cancel` second. This installer confirmation is separate from any host
@@ -396,18 +397,20 @@ For a converged or already-matched state:
    the old graph. Restart the selected profile explicitly, preserving its
    session when the host supports resume. Do not claim the tools are active
    before that restart.
-6. After restart, require discovery of `mcp_catalog__xuanling`. Record and
-   compare the frozen manifest/lock version, launcher version, native package
-   version and resolved binary path. Use the catalog to search and activate
-   exactly one harmless raw name. For the recommended
-   preset, activate `memory_search`, then call
-   `mcp__xuanling__memory_search` with a narrow read-only query. For either
-   full-tool preset, activate `system_info`, then call
-   `mcp__xuanling__system_info`. Require the activated definition to appear
-   before calling it. Its reported version and MCP contract version must agree
-   with the frozen release and expected contract. Any launcher/native/path/
-   `system_info` mismatch is `runtime_version_incoherent`: roll back a changed
-   graph, or classify an unchanged graph as `repair`; never report verified.
+6. In a new eligible session, require discovery and a read-only call for the
+   selected preset. For `recommended`, activate `memory_search` in the catalog
+   and call `mcp__xuanling__memory_search` with a narrow read-only query. For
+   `full-additive`, activate `system_info` and call `mcp__xuanling__system_info`.
+   For `filesystem-replacement`, use a supported local coding Agent at the
+   configured root, require the `changes` registration and call it with
+   `{"action":"list"}`. Never treat an inherited native `read` as replacement
+   evidence. Do not create a change or save the contents of the returned list.
+7. Compare manifest, lock, launcher, native package version and resolved binary
+   path. Obtain server version and `xuanling.contract_version` (`3`) from the
+   matching launcher’s isolated MCP initialize exchange when the selected tools
+   do not expose system info. Record that server version as `system_info_version`.
+   A mismatch is `runtime_version_incoherent`: roll back a changed graph or
+   classify an unchanged graph as `repair`; never report verified.
    Never create or review a Memory candidate as an installation smoke test.
 
 Use `installed_verified` only after package, config, cold/bounded start,

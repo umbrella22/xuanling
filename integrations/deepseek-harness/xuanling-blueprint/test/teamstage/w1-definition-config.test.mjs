@@ -87,12 +87,8 @@ function admissionContext() {
   }
   const services = {
     agents: { create: forbidden('agent-create') },
-    tools: { get: () => undefined, restrict: forbidden('tool-restrict'), guard: forbidden('tool-guard') },
-    agentTeams: Object.fromEntries(
-      ['membership', 'listMembers', 'createTask', 'spawnTeammate', 'sendMessage', 'getTask', 'listTasks', 'updateTask', 'waitForChange', 'interrupt'].map(
-        name => [name, forbidden(`team-${name}`)]
-      )
-    )
+    tools: { get: () => undefined, getRegistration: () => undefined, restrict: forbidden('tool-restrict'), guard: forbidden('tool-guard') },
+    agentTeams: Object.fromEntries(['isEnabled', 'createTask', 'getTask', 'listTasks', 'updateTask'].map(name => [name, forbidden(`team-${name}`)]))
   }
   return { ctx: { get: key => services[key] }, effects }
 }
@@ -549,15 +545,13 @@ test('W1.3 C-08 public admission refuses unavailable TeamStage before durable Ru
   h.ctx.provide(
     'agentTeams',
     Object.fromEntries(
-      ['membership', 'listMembers', 'createTask', 'spawnTeammate', 'sendMessage', 'getTask', 'listTasks', 'updateTask', 'waitForChange', 'interrupt'].map(
-        name => [
-          name,
-          () => {
-            effects.push(name)
-            assert.fail(`unexpected Team ${name}`)
-          }
-        ]
-      )
+      ['isEnabled', 'createTask', 'getTask', 'listTasks', 'updateTask'].map(name => [
+        name,
+        () => {
+          effects.push(name)
+          assert.fail(`unexpected Team ${name}`)
+        }
+      ])
     )
   )
   const value = definition()

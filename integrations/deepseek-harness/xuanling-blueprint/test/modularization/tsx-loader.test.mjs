@@ -49,14 +49,14 @@ console.log('REAL_JSX_HOOKS_SHARED_IDENTITY_CLASSIC_SEAT')`
   return root
 }
 function run(root, registration) {
-  return spawnSync(process.execPath, ['--experimental-transform-types', ...(registration ? ['--import', registration] : []), join(root, 'probe.mjs')], {
+  return spawnSync(process.execPath, [...(registration ? ['--import', registration] : []), join(root, 'probe.mjs')], {
     cwd: root,
     encoding: 'utf8',
     env: { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
   })
 }
 
-test('native transform-types refuses actual TSX before loader registration', () => {
+test('native Node refuses actual TSX before loader registration', () => {
   const root = fixture()
   try {
     const result = run(root)

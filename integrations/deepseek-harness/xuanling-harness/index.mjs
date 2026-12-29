@@ -5,7 +5,6 @@ export const inject = ["subagents", "tools"];
 export const capabilities = Object.freeze({
   agentOptions: false,
   agentPreset: false,
-  outputSchema: false,
   depthLimit: false,
 });
 
@@ -16,7 +15,7 @@ export function createProvider(runtime) {
     inheritsParentContext: false,
     async start(request) {
       if (
-        ["agentOptions", "agentPreset", "outputSchema", "maxDepth"].some(
+        ["agentOptions", "agentPreset", "maxDepth"].some(
           (key) => request[key] !== undefined,
         )
       )

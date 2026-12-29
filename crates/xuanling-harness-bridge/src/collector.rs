@@ -246,7 +246,7 @@ impl LineFramer {
 }
 
 fn trim_cr(line: &[u8]) -> &[u8] {
-    line.strip_suffix(b"\r").unwrap_or(line)
+    line.trim_suffix(b"\r")
 }
 
 /// Whole-stream buffer with a byte cap.

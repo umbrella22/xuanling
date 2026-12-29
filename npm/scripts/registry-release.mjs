@@ -1,18 +1,21 @@
+// npm 12 returns an array even for a single field on one exact package.
+// Reject an empty or ambiguous lookup rather than selecting a random version.
+export function parseViewField(stdout, specifier) {
+  let values;
+  try {
+    values = JSON.parse(stdout);
+  } catch (cause) {
+    throw new Error(`${specifier} registry lookup returned invalid JSON`, { cause });
+  }
+  if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== "string" || !values[0]) {
+    throw new Error(`${specifier} registry lookup expected one nonempty value`);
+  }
+  return values[0];
+}
+
 export function classifyIntegrityLookup(result, { expectedIntegrity, specifier }) {
   if (result.exitCode === undefined) {
-    let publishedIntegrity;
-    try {
-      publishedIntegrity = JSON.parse(result.stdout);
-    } catch {
-      throw new Error(
-        `${specifier} registry lookup returned invalid JSON: ${result.stdout.trim()}`,
-      );
-    }
-    if (typeof publishedIntegrity !== "string" || publishedIntegrity.length === 0) {
-      throw new Error(
-        `${specifier} registry lookup returned an invalid integrity: ${result.stdout.trim()}`,
-      );
-    }
+    const publishedIntegrity = parseViewField(result.stdout, specifier);
     if (publishedIntegrity !== expectedIntegrity) {
       throw new Error(
         `${specifier} already exists with integrity ${publishedIntegrity}; local tarball is ${expectedIntegrity}`,

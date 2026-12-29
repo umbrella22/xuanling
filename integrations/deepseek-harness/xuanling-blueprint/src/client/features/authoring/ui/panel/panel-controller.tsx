@@ -26,7 +26,14 @@ import { InspectorSidebar } from './inspector-sidebar.tsx'
 import type { AssetRef, LibraryRef } from '../../../../../definition/library-ref.ts'
 import { libraryKey } from '../../../../../definition/library-ref.ts'
 import { blueprintCascadeProjection } from './blueprint-cascade.ts'
-import { executableNodeIds, presentationGroupFrames, resourceDisplayName, resourceKindTitle, runStateTitle } from '../../presenters/canvas-presentation.ts'
+import {
+  editorFitPadding,
+  executableNodeIds,
+  presentationGroupFrames,
+  resourceDisplayName,
+  resourceKindTitle,
+  runStateTitle
+} from '../../presenters/canvas-presentation.ts'
 import { flowEdgeEndpoints } from '../../logic/graph/flow-geometry.ts'
 import { CanvasInteractions } from '../../logic/graph/flow-interactions.ts'
 import { installCanvasStyles } from '../../../../shared/styles/styles.ts'
@@ -769,7 +776,7 @@ export function WorkspacePanel({
             const currentFlow = flowRef.current
             if (!currentFlow) return
             if (binding.readStatus === 'restored') void currentFlow.setViewport(binding.state.viewport, { duration: 0 })
-            else void currentFlow.fitView({ duration: 0, padding: 0.2 })
+            else void currentFlow.fitView({ duration: 0, padding: editorFitPadding })
           })
         })
       },
@@ -1067,7 +1074,7 @@ export function WorkspacePanel({
     }
     if (command === 'fit-view' || command === 'fit-selection') {
       if (!flow) return
-      void flow.fitView({ duration: 0, padding: 0.2, ...(command === 'fit-selection' ? { nodes: ids.map(id => ({ id })) } : {}) })
+      void flow.fitView({ duration: 0, padding: editorFitPadding, ...(command === 'fit-selection' ? { nodes: ids.map(id => ({ id })) } : {}) })
       return
     }
     if (command === 'zoom-in' || command === 'zoom-out') {

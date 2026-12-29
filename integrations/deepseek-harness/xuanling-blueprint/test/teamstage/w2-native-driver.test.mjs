@@ -1,3 +1,4 @@
+import { dispatchTool } from '../runtime-contracts/dsh-fixture.mjs'
 /** Public native Team boundary fixture: real Cordis/DSH Tools/SessionStore,
  * production admission, driver, snapshots and JSON store. Native roster and
  * model turns are deterministic scripts, not live provider evidence. */
@@ -7,7 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createUserMessage, createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { RuntimeSnapshots } from '../../src/resources/runtime-snapshots.ts'
 import { TeamOutputArtifacts } from '../../src/teamstage/output-artifact.ts'
 import { TeamStageDriver } from '../../src/teamstage/driver.ts'
@@ -302,15 +304,8 @@ export async function teamHarness(
       await handles.get(agent.id).dispose()
     },
     task: undefined,
-    membership(agent) {
-      assert.equal(live.get(agent.id), agent, 'native membership exact registry')
-      if (agent === root) return { root, id: root.id, role: 'lead', name: 'lead' }
-      const row = roster.find(row => row.id === agent.id)
-      assert.ok(row, 'native child must have provisional roster row')
-      return { root, id: root.id, role: 'teammate', name: row.name }
-    },
-    listMembers() {
-      return roster.map(({ logical: _logical, ...row }) => ({ ...row, status: live.get(row.id)?.status === 'running' ? 'running' : row.status }))
+    isEnabled(agent) {
+      return agent === root || roster.some(row => row.id === agent.id)
     },
     async createTask(caller, request) {
       assert.equal(caller, root)
@@ -333,13 +328,16 @@ export async function teamHarness(
       calls.push(request.action)
       return structuredClone(team.task)
     },
-    async spawnTeammate(caller, request) {
+    async startActivation(request) {
+      const caller = request.parent
       assert.equal(caller, root)
       calls.push('spawn')
-      const id = SessionId(randomUUID())
+      const id = request.childId
+      assert.ok(id)
+      assert.equal(request.delivery, 'caller')
       const logical = roster.length === count - 1 ? 'producer' : `peer-${roster.length + 1}`
-      const row = { id, name: request.name, logical, provider: request.provider, context: request.context, status: 'provisioning' }
-      roster.push(row) // Must precede agent/created, just like native appendAndFlush.
+      const row = { id, name: request.name, logical, provider: request.provider, context: request.provider, status: 'provisioning' }
+      roster.push(row)
       if (nativeFault === 'spawn') throw new Error('native provisional append outcome unknown')
       const handle = await h.host.registry.create({ sessionId: id, meta: { origin: 'subagent', parentSession: root.id } })
       pendingPrompts.push({ request, agent: handle.agent })
@@ -347,7 +345,7 @@ export async function teamHarness(
       row.status = 'inactive'
       // Creation/capture must work even if first prompt finishes before return.
       if (!earlyReturn) await handle.agent.whenIdle()
-      return { member: { ...row, status: handle.agent.status === 'running' ? 'running' : 'inactive' } }
+      return { childId: id, name: row.name, result: handle.agent.whenIdle(), dispose: () => handle.dispose() }
     },
     async sendMessage(caller, request) {
       assert.notEqual(request.target, 'lead', 'driver must not send Lead self-message')
@@ -364,7 +362,14 @@ export async function teamHarness(
     async capture(call, value, name = 'structured_output', extra = {}) {
       const callId = ToolCallId(randomUUID())
       call.session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: JSON.stringify(value) })
-      const result = await call.agent.ctx.tools.execute({ callId, name, arguments: value, agent: call.agent, signal: new AbortController().signal, ...extra })
+      const result = await dispatchTool(call.agent.ctx.tools, {
+        callId,
+        name,
+        arguments: value,
+        agent: call.agent,
+        signal: new AbortController().signal,
+        ...extra
+      })
       call.session.append(
         'tool/result',
         { turn: 1, step: 1, message: createToolResultMessage({ callId, content: result.content, isError: result.isError }) },
@@ -386,7 +391,7 @@ export async function teamHarness(
           if (name === 'team_task_update')
             return team.updateTask(exec.agent, { taskId: args.task_id, expectedRevision: args.expected_revision, action: args.action })
           if (name === 'team_task_get') return team.getTask(exec.agent, args.task_id)
-          if (name === 'send_message') return team.sendMessage(exec.agent, { target: args.target })
+          if (name === 'send_message') return team.sendMessage(exec.agent, { target: args.agent })
           return { ok: true }
         }
       })
@@ -399,12 +404,34 @@ export async function teamHarness(
   const providerMap = new Map(
     providers
       ? [
-          ['spawn', { name: 'spawn', inheritsParentContext: false, prepareContinuable() {} }],
-          ['fork', { name: 'fork', inheritsParentContext: true, prepareContinuable() {} }]
+          ['spawn', { name: 'spawn', inheritsParentContext: false, continuable: true }],
+          ['fork', { name: 'fork', inheritsParentContext: true, continuable: true }]
         ]
       : []
   )
-  h.ctx.provide('subagents', { getProvider: name => providerMap.get(name) })
+  h.ctx.provide('subagents', {
+    getProvider: name => providerMap.get(name),
+    rootOf: () => root,
+    startActivation: spec => team.startActivation(spec),
+    async listDescendants(parentId) {
+      assert.equal(parentId, root.id)
+      return roster.map(row => ({
+        kind: 'child',
+        mode: 'continuable',
+        depth: 1,
+        parentId,
+        id: row.id,
+        path: row.name,
+        activity: live.get(row.id)?.status === 'running' ? 'running' : 'inactive'
+      }))
+    },
+    interrupt(id, authority) {
+      assert.equal(authority.kind, 'ancestor')
+      assert.equal(authority.agent, root)
+      assert.ok(roster.some(row => row.id === id))
+      team.interrupt()
+    }
+  })
   return {
     ...h,
     team,
@@ -846,9 +873,9 @@ test('collaborators launch before primary with unique saved native names; policy
   assert.equal(refusal, undefined, 'production multi-member Team dispatch must be reachable')
   assert.equal(record.state, 'succeeded')
   const prompts = h.team.pendingPrompts
-  assert.equal(prompts[0].request.context, 'fork')
-  assert.equal(prompts[1].request.context, 'fresh')
-  assert.match(prompts[0].request.name, /^bp-[0-9a-f-]{36}$/)
+  assert.equal(prompts[0].request.provider, 'fork')
+  assert.equal(prompts[1].request.provider, 'spawn')
+  assert.match(prompts[0].request.name, /^bp-[0-9a-f]{28}$/)
   assert.notEqual(prompts[0].request.name, prompts[1].request.name)
   assert.ok(JSON.stringify(prompts[0].request.prompt).includes('PEER_AGENT_FROZEN'))
   assert.ok(JSON.stringify(prompts[1].request.prompt).includes('PRIMARY_AGENT_FROZEN'))
@@ -859,12 +886,12 @@ test('collaborators launch before primary with unique saved native names; policy
 
 test('F6 completed collaborator native release after finish preserves authoritative capture at final driver check', async t => {
   const h = await teamHarness(t, { count: 2 })
-  const nativeSpawn = h.team.spawnTeammate
+  const nativeSpawn = h.team.startActivation
   let released
   let didRelease = false
-  h.team.spawnTeammate = async (...args) => {
+  h.team.startActivation = async (...args) => {
     const result = await nativeSpawn(...args)
-    const row = h.team.roster.find(row => row.id === result.member.id)
+    const row = h.team.roster.find(row => row.id === result.childId)
     if (row.logical !== 'producer') {
       released = h.live.get(row.id)
       assert.equal(released.status, 'idle')
@@ -997,11 +1024,11 @@ for (const fault of ['unproven-absence', 'foreign-replacement', 'same-id-recreat
         call.finish({ kind: 'completed' }, '')
       }
     })
-    const nativeSpawn = h.team.spawnTeammate
-    h.team.spawnTeammate = async (...args) => {
+    const nativeSpawn = h.team.startActivation
+    h.team.startActivation = async (...args) => {
       const result = await nativeSpawn(...args)
-      if (h.team.roster.find(row => row.id === result.member.id).logical !== 'producer') {
-        peer = h.live.get(result.member.id)
+      if (h.team.roster.find(row => row.id === result.childId).logical !== 'producer') {
+        peer = h.live.get(result.childId)
         if (fault === 'incomplete-disposal' || fault === 'cancelled') {
           await h.team.release(peer)
         }
@@ -1013,6 +1040,9 @@ for (const fault of ['unproven-absence', 'foreign-replacement', 'same-id-recreat
       const result = await commitCapture.call(this, args)
       if (fault === 'unproven-absence') h.live.delete(peer.id)
       else {
+        // A disposed DSH 0.4 Session rejects writes. Deliver the late input after
+        // capture but immediately before teardown, while the real log is writable.
+        if (fault === 'late-message') peer.inject(createUserMessage({ content: [{ type: 'text', text: 'late peer work' }], source: { kind: 'user' } }))
         await h.team.release(peer)
         if (fault === 'foreign-replacement') h.live.set(peer.id, { ...peer })
         if (fault === 'same-id-recreated') {
@@ -1027,7 +1057,6 @@ for (const fault of ['unproven-absence', 'foreign-replacement', 'same-id-recreat
           peer.status = 'idle'
           h.ctx.emit('agent/status', { agent: peer, status: 'idle' })
         }
-        if (fault === 'late-message') peer.inject(createUserMessage({ content: [{ type: 'text', text: 'late peer work' }], source: { kind: 'user' } }))
       }
       return result
     })
@@ -1137,7 +1166,7 @@ test('native provider registration after plugin apply unlocks only a new valid s
   assert.ok(blocked.refusal.details.checks.some(c => c.code === 'teamstage-provider-unavailable'))
   assert.deepEqual(h.team.calls, [])
   assert.deepEqual(await records(h), [])
-  h.providerMap.set('spawn', { name: 'spawn', inheritsParentContext: false, prepareContinuable() {} })
+  h.providerMap.set('spawn', { name: 'spawn', inheritsParentContext: false, continuable: true })
   const admitted = await h.service.startSessionRun({ ...blocked.startArgs, requestId: randomUUID() })
   await drain(h)
   assert.equal((await records(h)).find(run => run.runId === admitted.runId).state, 'succeeded')
@@ -1145,9 +1174,9 @@ test('native provider registration after plugin apply unlocks only a new valid s
 
 for (const badProvider of [
   { name: 'spawn', inheritsParentContext: false },
-  { name: 'spawn', inheritsParentContext: true, prepareContinuable() {} }
+  { name: 'spawn', inheritsParentContext: true, continuable: true }
 ]) {
-  test(`native fresh admission rejects ${badProvider.prepareContinuable ? 'fork-context provider' : 'one-shot-only provider'} before any Run/effect`, async t => {
+  test(`native fresh admission rejects ${badProvider.continuable ? 'fork-context provider' : 'one-shot-only provider'} before any Run/effect`, async t => {
     const h = await teamHarness(t)
     h.providerMap.set('spawn', badProvider)
     const { refusal } = await h.start()
@@ -1171,8 +1200,7 @@ test('unknown configured check blocks production admission without self-certifie
 
 test('source native membership must be the same exact existing root Lead', async t => {
   const h = await teamHarness(t)
-  const nativeMembership = h.team.membership
-  h.team.membership = agent => ({ ...nativeMembership(agent), role: 'teammate' })
+  h.ctx.subagents.rootOf = () => ({ id: 'another-root' })
   const { refusal } = await h.start()
   assert.equal(refusal.code, 'blueprint/preflight-blocked')
   assert.deepEqual(refusal.details.checks, [{ code: 'teamstage-identity-unavailable', status: 'block', nodeId: 'work' }])
@@ -1289,15 +1317,17 @@ for (const denyParent of [false, true]) {
     let nestedRan = false
     let outerResult
     const h = await teamHarness(t, {
-      mode: 'both',
+      mode: 'ptc',
       ptcRun: async request => {
         assert.equal(request.cwd, h.rootDir, 'native PTC receives the owned fixture working directory')
-        await request.bindings.find(binding => binding.global === 'tools').functions.structured_output({ answer: 42 })
+        const sdk = request.bindings.find(binding => binding.global === 'tools').functions
+        await sdk.team_task_update({ task_id: h.team.task.id, expected_revision: 1, action: 'claim' })
+        await sdk.team_task_update({ task_id: h.team.task.id, expected_revision: 2, action: 'complete' })
+        await sdk.structured_output({ answer: 42 })
         nestedRan = true
-        return { logs: [], value: 'submitted' }
+        return { output: [{ type: 'text', text: 'submitted' }] }
       },
       onMember: async (call, team) => {
-        await completeTask(call, team)
         outerResult = await team.capture(call, { description: 'structured native result', code: 'return tools.structured_output({answer:42})' }, 'run_code')
         call.finish({ kind: 'completed' }, '')
       }
@@ -1426,7 +1456,7 @@ test('native Team message uses the actual registered peer and a durable member-o
       if (row.logical === 'producer') {
         const peer = team.roster.find(row => row.logical !== 'producer')
         assert.ok(peer)
-        const result = await team.capture(call, { target: peer.name, message: 'agreed answer is 42' }, 'send_message')
+        const result = await team.capture(call, { agent: peer.name, message: 'agreed answer is 42' }, 'send_message')
         assert.equal(result.isError, false)
         await completeTask(call, team)
       }
@@ -1508,37 +1538,37 @@ test('unknown member mutation immediately stops further native dispatch in the s
   assert.equal(record.teamStage.effects.filter(effect => effect.kind === 'task-update').length, 1)
 })
 
-test('public native SpawnTeammateResult member wrapper preserves exact child/name through capture settlement', async t => {
+test('public native SubagentActivation receipt preserves exact child/name through capture settlement', async t => {
   const h = await teamHarness(t)
-  const spawn = h.team.spawnTeammate.bind(h.team)
+  const spawn = h.team.startActivation.bind(h.team)
   let returned
-  h.team.spawnTeammate = async (...args) => {
+  h.team.startActivation = async (...args) => {
     returned = await spawn(...args)
     return returned
   }
   const { refusal, record } = await h.start()
   assert.equal(refusal, undefined)
-  assert.deepEqual(Object.keys(returned), ['member'], 'public native API wraps the TeamMemberView')
-  assert.equal(returned.member.id, h.team.pendingPrompts[0].agent.id)
-  assert.equal(returned.member.name, h.team.pendingPrompts[0].request.name)
+  assert.deepEqual(Object.keys(returned), ['childId', 'name', 'result', 'dispose'], 'native activation receipt')
+  assert.equal(returned.childId, h.team.pendingPrompts[0].agent.id)
+  assert.equal(returned.name, h.team.pendingPrompts[0].request.name)
   t.diagnostic(JSON.stringify({ state: record.state, nativeCalls: h.team.calls, returnKeys: Object.keys(returned) }))
-  assert.equal(record.state, 'succeeded', 'actual public wrapper must settle the same graph Attempt')
+  assert.equal(record.state, 'succeeded', 'actual public receipt must settle the same graph Attempt')
   const producer = record.teamStage.members.find(member => member.memberId === record.teamStage.primaryMemberId)
-  assert.equal(producer.sessionId, returned.member.id)
-  assert.equal(producer.name, returned.member.name)
+  assert.equal(producer.sessionId, returned.childId)
+  assert.equal(producer.name, returned.name)
 })
 
 for (const [kind, corrupt] of [
-  ['flat view', result => result.member],
-  ['missing member', () => ({})],
-  ['array member', () => ({ member: [] })],
-  ['foreign child', result => ({ member: { ...result.member, id: SessionId(randomUUID()) } })],
-  ['foreign native name', result => ({ member: { ...result.member, name: `bp-${randomUUID()}` } })]
+  ['legacy member view', result => ({ member: { id: result.childId, name: result.name } })],
+  ['missing receipt', () => ({})],
+  ['missing result', result => ({ ...result, result: undefined })],
+  ['foreign child', result => ({ ...result, childId: SessionId(randomUUID()) })],
+  ['foreign native name', result => ({ ...result, name: 'other-member' })]
 ]) {
-  test(`public native SpawnTeammateResult rejects ${kind} without weakening exact identity or replaying spawn`, async t => {
+  test(`public native SubagentActivation rejects ${kind} without weakening exact identity or replaying spawn`, async t => {
     const h = await teamHarness(t)
-    const spawn = h.team.spawnTeammate.bind(h.team)
-    h.team.spawnTeammate = async (...args) => corrupt(await spawn(...args))
+    const spawn = h.team.startActivation.bind(h.team)
+    h.team.startActivation = async (...args) => corrupt(await spawn(...args))
     const { refusal, record, startArgs } = await h.start()
     assert.equal(refusal, undefined, 'admission succeeds; the malformed native response reaches the real driver')
     assert.deepEqual(h.team.calls, ['create', 'spawn', 'claim', 'complete'], 'native child completed before its return was rejected')

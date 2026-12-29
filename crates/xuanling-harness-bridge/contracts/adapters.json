@@ -146,14 +146,16 @@
     {
       "id": "dsh",
       "program": "configured absolute path to the dsh binary",
-      "observed_version": "0.2.1-rc.3",
+      "observed_version": "0.4.0-rc.1",
       "success_verified_version": null,
       "required_env": [],
-      "minimum_version": "0.2.0",
+      "minimum_version": "0.4.0-rc.1",
       "observed_argv": [
         "dsh",
         "--profile",
         "headless",
+        "--patch",
+        "<job patch>",
         "--json",
         "-"
       ],
@@ -165,13 +167,14 @@
         "--json",
         "-"
       ],
-      "argv_notes": "On 0.2.2-rc.5, use a generated patch in the Job directory. On follow-up add --session-id with the collected session ID. The prompt is read from stdin.",
+      "argv_notes": "On 0.4.0-rc.1, use a generated patch in the Job directory. On follow-up add --session-id with the collected session ID. The prompt is read from stdin.",
       "prompt_transport": "stdin",
       "terminal_success": {
-        "rule": "exit code 0 AND status phase=turn_end with reason.kind=completed AND a non-empty final event text AND no run-level error event. A final event alone, or exit 0 alone, is never success.",
+        "rule": "Exit code 0, a completed status turn_end and a completed final for the same native session with non-empty text and no run-level error. A final event or exit 0 alone is never success.",
         "required_signals": [
           "exit_code == 0",
           "status phase == turn_end",
+          "final.reason.kind == completed and final.sessionId == session.sessionId",
           "reason.kind == completed",
           "non-empty final text",
           "no run-level error event"
@@ -182,7 +185,8 @@
           "run-level error event",
           "non-zero exit code",
           "missing turn_end (STREAM_INCOMPLETE)",
-          "completed turn_end with empty final text (STREAM_INCOMPLETE)"
+          "completed turn_end with empty final text (STREAM_INCOMPLETE)",
+          "mismatched native session or missing/contradictory final completion"
         ]
       },
       "capabilities": {
@@ -197,15 +201,15 @@
         "evidence_fixture": "tests/fixtures/captured/dsh-0.2.1-missing-credential.ndjson",
         "observed_exit_code": 1,
         "observed_error": "turn_end reason kind=error code=MISSING_CREDENTIAL message=\"llm-deepseek: no API key for provider route \\\"deepseek-official\\\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment\"",
-        "blocker": "No live DSH success was obtainable in this environment; the headless runner reported MISSING_CREDENTIAL."
+        "blocker": "Historical 0.2.1 capture only. No signed-in 0.4 provider was used; native qualification uses a synthetic loopback."
       },
       "native_session_policy": {
         "launch_allowed": true,
         "suppression_flag": null,
-        "evidence": "On qualified CLIs only, the private DSH_HOME contains profiles and caches. Single-turn disables transcript, query and projection plugins. Multi-turn uses scoped JSONL and exact --session-id.",
+        "evidence": "Private DSH_HOME, transcript/query/search/projection and persistence-dependent consumers disabled for one turn. Continuations use the Job-scoped JSONL directory and exact --session-id. See ../evidence/2026-12-29-dsh-0.4.0-rc.1-macos.txt.",
         "single_turn": "disabled",
         "multi_turn": "isolated_temporary",
-        "isolated_cli_version": "0.2.2-rc.5",
+        "isolated_cli_version": "0.4.0-rc.1",
         "isolated_mode": "macOS arm64 headless"
       }
     },

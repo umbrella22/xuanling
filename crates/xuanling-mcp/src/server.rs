@@ -310,7 +310,10 @@ impl ServerHandler for XuanlingServer {
         // `ServerConfig` (= `InitializeResult`) is `#[non_exhaustive]`; use the
         // crate-provided constructor + builder instead of a struct literal.
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("xuanling-mcp", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                "xuanling-mcp",
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_instructions(SERVER_INSTRUCTIONS)
             // Pin the fallback protocol revision to rmcp's latest *legacy*
             // revision. `supported_protocol_versions` (below) excludes the

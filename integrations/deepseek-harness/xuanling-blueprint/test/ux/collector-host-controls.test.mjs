@@ -693,11 +693,13 @@ import { spawnSync } from 'node:child_process'
 test('all three actual CLI help commands describe host confinement without native launch', () => {
   for (const name of ['compact-ux-ui', 'comfy-interactions-ui', 'comfy-motion-ui']) {
     const script = `${root}/test/blueprint/capabilities/${name}.mjs`
-    const run = spawnSync(process.execPath, ['--experimental-transform-types', script, '--help'], { encoding: 'utf8' })
+    const run = spawnSync(process.execPath, ['--import', new URL('../../scripts/test-tsx-register.mjs', import.meta.url).href, script, '--help'], {
+      encoding: 'utf8'
+    })
     assert.equal(run.status, 0, run.stderr)
     assert.match(run.stdout, /dsh-blueprint-host-controls-v1/)
     assert.match(run.stdout, /docs\/validation\/blueprint\/current\/host-controls\/w2/)
-    assert.match(run.stdout, /--experimental-transform-types/)
+    assert.match(run.stdout, /--import .*test-tsx-register[.]mjs/)
     assert.match(run.stdout, /200\/300\/20/)
     assert.match(readFileSync(script, 'utf8'), /reportPathAllowed/)
   }

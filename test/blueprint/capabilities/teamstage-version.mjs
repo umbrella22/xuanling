@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, readdirSync, existsSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { ROOT, ensure, assertPhysicalPath } from './conversation-evidence.mjs'
@@ -20,18 +20,25 @@ export function validateInstalledDshTuple(tuple, rows, { requireIntegrity = fals
 }
 
 export function installedDshInventory(root) {
-  const scopes = [join(root, 'node_modules/@deepseek-ai')]
-  const pnpm = join(root, 'node_modules/.pnpm')
-  if (existsSync(pnpm)) for (const entry of readdirSync(pnpm, { withFileTypes: true })) {
-    if (entry.isDirectory()) scopes.push(join(pnpm, entry.name, 'node_modules/@deepseek-ai'))
-  }
+  // pnpm keeps unreferenced versions in its virtual store after upgrades. Follow
+  // installed links from the current project, including every reachable peer context.
+  const roots = new Set([join(root, 'node_modules')])
   const manifests = new Set(), rows = []
-  for (const scope of scopes) if (existsSync(scope)) for (const name of readdirSync(scope).filter(name => /^dsh(?:-|$)/.test(name))) {
-    const path = realpathSync(join(scope, name, 'package.json'))
-    if (manifests.has(path)) continue
-    manifests.add(path)
-    const bytes = readFileSync(path), manifest = JSON.parse(bytes)
-    rows.push({ name: manifest.name, version: manifest.version, manifest_sha256: hash(bytes) })
+  for (const modules of roots) {
+    const scope = join(modules, '@deepseek-ai')
+    if (!existsSync(scope)) continue
+    for (const name of readdirSync(scope)) {
+      const path = realpathSync(join(scope, name, 'package.json'))
+      if (manifests.has(path)) continue
+      manifests.add(path)
+      const packageRoot = dirname(path)
+      roots.add(join(packageRoot, 'node_modules'))
+      roots.add(dirname(dirname(packageRoot)))
+      if (!/^dsh(?:-|$)/.test(name)) continue
+      const bytes = readFileSync(path), manifest = JSON.parse(bytes)
+      ensure(manifest.name === `@deepseek-ai/${name}`, 'HOST_DSH_TUPLE_INVALID')
+      rows.push({ name: manifest.name, version: manifest.version, manifest_sha256: hash(bytes) })
+    }
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name))
 }

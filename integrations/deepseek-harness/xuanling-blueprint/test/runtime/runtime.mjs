@@ -371,12 +371,12 @@ export async function getCases(helpers) {
       try {
         const { opened, store } = await open(root)
         const created = await store.createRun(COMMAND, 'rev-1', 'def-1', 'input-1')
-        await store.recordIntent(created.runId, { nodeId: 'n1', kind: 'agentTask' })
+        const attempt = await store.recordIntent(created.runId, { nodeId: 'n1', kind: 'agentTask' })
         // Cancel and result arrive concurrently; the single writer serializes
         // them — exactly one wins the terminal, the loser is typed-rejected.
         const results = await Promise.allSettled([
           store.settleTerminal(created.runId, 'cancelled', { winner: 'cancel' }),
-          store.recordResult(created.runId, (await store.get(created.runId)).attempts[0].attemptId, { ok: true, outcome: 'late', evidence: 'late-result' })
+          store.recordResult(created.runId, attempt.attemptId, { ok: true, outcome: 'late', evidence: 'late-result' })
         ])
         const settled = await store.get(created.runId)
         const winners = results.filter(r => r.status === 'fulfilled').length

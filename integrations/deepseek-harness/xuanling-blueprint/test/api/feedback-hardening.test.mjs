@@ -1,3 +1,4 @@
+import { fixtureWorkspaces } from '../runtime-contracts/dsh-fixture.mjs'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,10 +34,10 @@ test('empty config persists drafts in the profile-global library without initial
 
 test('one registered Host workspace is usable; several workspaces list instead of guessing a default', async t => {
   const f = await fixture(t, { emptyConfig: true, workspace: false })
-  f.ctx.provide('workspaceRegistry', { list: () => [{ path: join(f.root, 'workspace') }] })
+  f.ctx.provide('workspaceRegistry', fixtureWorkspaces({ list: () => [{ path: join(f.root, 'workspace') }] }))
   assert.ok((await f.ctx.blueprint.createDefinition({ requestId: 'registered', definitionJson: JSON.stringify(definition()) })).blueprintId)
   const ambiguous = await fixture(t, { emptyConfig: true, workspace: false })
-  ambiguous.ctx.provide('workspaceRegistry', { list: () => [{ path: join(ambiguous.root, 'one') }, { path: join(ambiguous.root, 'two') }] })
+  ambiguous.ctx.provide('workspaceRegistry', fixtureWorkspaces({ list: () => [{ path: join(ambiguous.root, 'one') }, { path: join(ambiguous.root, 'two') }] }))
   // (C-01) Several registered workspaces are a cascade, not an error. The
   // default library is the profile-global store, and no workspace is created.
   assert.deepEqual(await ambiguous.ctx.blueprint.listDefinitions(), { definitions: [] })

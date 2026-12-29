@@ -12,13 +12,7 @@ test('W2 red: Cordis ctx.get fresh service proxies preserve native Team operatio
   // preserving one underlying Team service. Native authorization must follow
   // the stable service identity instead of comparing proxy object identity.
   const stableService = {
-    membership: agent => ({ root: agent, id: 'team-1', role: 'lead', name: 'lead' }),
-    listMembers: agent => {
-      calls.push(['listMembers', agent])
-      return [{ id: agent.id, role: 'lead' }]
-    },
-    spawnTeammate: async () => ({}),
-    sendMessage: async () => ({}),
+    isEnabled: agent => agent === lead,
     createTask: async (agent, request) => {
       calls.push(['createTask', agent, request])
       return { id: 'task-1', revision: 1, status: 'pending' }
@@ -42,19 +36,27 @@ test('W2 red: Cordis ctx.get fresh service proxies preserve native Team operatio
     get(key) {
       if (key === 'agents') return { get: id => live.get(id) }
       if (key === 'agentTeams') return serviceProxy()
+      if (key === 'subagents')
+        return {
+          rootOf: () => lead,
+          listDescendants: async id => {
+            calls.push(['listDescendants', id])
+            return []
+          }
+        }
       return undefined
     }
   }
 
   const adapter = new TeamNativeAdapter(context)
   const handle = adapter.lead(lead)
-  assert.equal(handle.teamId, 'team-1')
+  assert.equal(handle.teamId, lead.id)
 
-  assert.deepEqual(adapter.listMembers(handle), [{ id: 'lead', role: 'lead' }])
+  assert.deepEqual(await adapter.listMembers(handle), [])
   const task = await adapter.createTask(handle, { subject: 'subject', description: 'description' })
   assert.deepEqual(task, { id: 'task-1', revision: 1, status: 'pending' })
   assert.deepEqual(calls, [
-    ['listMembers', lead],
+    ['listDescendants', lead.id],
     ['createTask', lead, { subject: 'subject', description: 'description' }]
   ])
   assert.ok(proxyReads > 1, 'native operations should resolve agentTeams through ctx.get repeatedly')

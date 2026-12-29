@@ -1,3 +1,4 @@
+import { fixtureWorkspaces } from '../runtime-contracts/dsh-fixture.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
@@ -161,12 +162,15 @@ test('resolveRecovery follows the caller Workspace when sessionId is provided', 
   const f = await fixture(t, { emptyConfig: true })
   const other = join(f.root, 'other')
   mkdirSync(join(other, '.xuanling'), { recursive: true })
-  f.ctx.provide('workspaceRegistry', {
-    list: () => [
-      { path: join(f.root, 'workspace'), sessionIds: [] },
-      { path: other, sessionIds: ['feedback-session'] }
-    ]
-  })
+  f.ctx.provide(
+    'workspaceRegistry',
+    fixtureWorkspaces({
+      list: () => [
+        { path: join(f.root, 'workspace'), sessionIds: [] },
+        { path: other, sessionIds: ['feedback-session'] }
+      ]
+    })
+  )
   const { runId, seq } = await seedRecoveryRun(join(other, '.xuanling'), 'scoped-resolve')
   const blueprint = f.ctx.blueprint
 

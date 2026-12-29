@@ -72,7 +72,7 @@ test('C09 remote exposes existing Host archive methods with receiver and DTO che
     }
   const host = resolveBlueprintHost({
     get: key => {
-      assert.equal(key, 'remote.blueprint')
+      assert.equal(key, 'remote:blueprint')
       return namespace
     }
   })

@@ -45,7 +45,7 @@ MCP Server 通过 stdio 暴露完整目录，可与任意 MCP Client 配合使�
 启动器要求 Node.js 18.17 或更高版本，并会为当前平台安装匹配的原生包。
 
 ```sh
-npm install --global @xuanling-rs/xuanling-mcp@0.12.0
+npm install --global @xuanling-rs/xuanling-mcp@0.13.0
 xuanling-mcp --version
 ```
 
@@ -58,7 +58,7 @@ MCP Client 也可以通过 `npx` 固定同一版本，无需全局安装：
       "command": "npx",
       "args": [
         "-y",
-        "@xuanling-rs/xuanling-mcp@0.12.0",
+        "@xuanling-rs/xuanling-mcp@0.13.0",
         "--workspace-root",
         "/absolute/path/to/project",
         "--tool-profile",
@@ -173,8 +173,8 @@ profile。四个 bundle 对应不同取舍：
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-memory@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 ```
 
 把 `web` 换成实际使用的 profile。内置 `headless` profile 用法相同；新建的自定义 profile 只包含
@@ -234,14 +234,16 @@ Agent Teams 阶段执行。
 
 ## 版本与兼容性
 
-当前仓库版本是 `0.12.0`。已发布的 npm 版本与本仓库当前修订可能面向不同的 DSH 频道：安装前请查看
+当前仓库版本是 `0.13.0`。已发布的 npm 版本与本仓库当前修订可能面向不同的 DSH 频道：安装前请查看
 [CHANGELOG.md](CHANGELOG.md)、[Releases](https://github.com/umbrella22/xuanling/releases) 以及
 对应集成 README 中该版本的确切频道与 peer 下限。DSH 会在安装时校验 profile 的运行时；不兼容的
 插件版本会被禁用，而不会被启动。
 
 ## 开发
 
-仓库开发环境要求 Rust 1.98、Node.js 22.14 或更高版本，以及 npm 11.5.1 或更高版本。
+仓库开发使用 Rust 1.101.0、Node.js `^24.22.3 || >=26.13.1`、npm 12.2.3 与 pnpm 12.31.0。
+可用版本管理器选择 [CI 使用的 Node 版本](.node-version)。发行脚本按 npm 12 的 JSON 格式解析。
+本检出的 DSH 插件要求 `^0.4.0-rc.1`。升级后请在对应宿主中新建会话。
 
 ```sh
 cargo fmt -p xuanling-toolkit -p xuanling-memory -p xuanling-mcp -- --check

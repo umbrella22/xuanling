@@ -13,7 +13,14 @@ for (const interaction of [undefined, 'managed'])
       published.push({
         sessionId: agent.id,
         descriptor: agent.session.snapshotEvents().find(event => event.type === 'subagent/descriptor')?.data,
-        membership: h.ctx.agentTeams.tryMembership(agent)
+        membership: (() => {
+          try {
+            return h.ctx.subagents.rootOf(agent)
+          } catch (error) {
+            assert.equal(error.code, 'UNAUTHORIZED')
+            return undefined
+          }
+        })()
       })
     })
     const evidence = await new BlueprintAgentExecutor(h.ctx, h.ctx.agents).execute({
@@ -35,10 +42,15 @@ for (const interaction of [undefined, 'managed'])
     assert.equal(published[0].membership, undefined, 'a Blueprint node never becomes a separate Team Lead')
     assert.equal(published[0].descriptor?.provider, 'xuanling-blueprint')
     assert.equal(published[0].descriptor?.mode, 'one-shot', 'generic continuation remains disabled')
-    assert.equal(h.ctx.agentTeams.membership(h.caller).role, 'lead')
-    assert.equal(h.ctx.agentTeams.listMembers(h.caller).length, 1, 'ordinary Blueprint execution adds no teammate')
-    assert.ok(h.ctx.tools.get('spawn_teammate', h.caller), 'the source Lead keeps native Team tools')
-    assert.ok(!(h.adapter.requests[0].tools ?? []).some(tool => tool.name === 'spawn_teammate'))
+    assert.equal(h.ctx.subagents.rootOf(h.caller), h.caller)
+    assert.equal(h.ctx.agentTeams.isEnabled(h.caller), true)
+    assert.equal(
+      (await h.ctx.subagents.listDescendants(h.caller.id)).filter(row => row.mode === 'continuable').length,
+      0,
+      'ordinary Blueprint execution adds no teammate'
+    )
+    assert.ok(h.ctx.tools.get('team_task_create', h.caller), 'the source Lead keeps native Team tools')
+    assert.ok(!(h.adapter.requests[0].tools ?? []).some(tool => tool.name === 'team_task_create'))
     const stored = await h.ctx.sessionPersistence.open(published[0].sessionId, 'read')
     try {
       const { events } = await stored.read()
@@ -52,23 +64,22 @@ for (const interaction of [undefined, 'managed'])
 
 test('native child descriptor persistence failure prevents publication, model dispatch and raw error disclosure', async t => {
   const h = await workflowHost(t, { team: true, script: [] })
-  const persistence = h.ctx.sessionPersistence
-  const create = persistence.create.bind(persistence)
   let failed = false
   const childId = 'failed-native-descriptor'
-  t.mock.method(persistence, 'create', async (...args) => {
-    const handle = await create(...args)
-    if (args[0].id !== childId) return handle
-    const append = handle.append.bind(handle)
-    handle.append = async (...values) => {
-      if (values[0].some(event => event.type === 'subagent/descriptor')) {
+  let announced = false
+  h.ctx.on('agent/created', ({ agent }) => {
+    if (agent.id === childId) announced = true
+  })
+  h.ctx.on(
+    'session/flush',
+    session => {
+      if (session.id === childId && session.snapshotEvents().some(event => event.type === 'subagent/descriptor')) {
         failed = true
         throw new Error('NATIVE_FLUSH_SECRET_SENTINEL /private/native-storage')
       }
-      return append(...values)
-    }
-    return handle
-  })
+    },
+    { global: true }
+  )
   const evidence = await new BlueprintAgentExecutor(h.ctx, h.ctx.agents)
     .execute({
       runId: 'publication-failure',
@@ -83,7 +94,8 @@ test('native child descriptor persistence failure prevents publication, model di
       modelSelection: h.selection
     })
     .catch(error => error)
-  assert.ok(failed, 'the real factory persisted the setup descriptor through its native JSONL handle')
+  assert.ok(failed, 'the factory checkpoints the descriptor before publishing the child')
+  assert.equal(announced, false)
   assert.equal(evidence.code, 'AGENT_COMPOSITION_UNSUPPORTED')
   assert.equal(h.adapter.requests.length, 0)
   assert.equal(h.ctx.agents.get(childId), undefined)

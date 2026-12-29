@@ -4,7 +4,7 @@ English | [Simplified Chinese](README-ZH.md)
 
 **Recommended DeepSeek Harness bundle for XuanLing Memory v2: nine
 proposal-first memory tools, added next to DSH's native tools.** Package
-`@xuanling-rs/xuanling-dsh-memory@0.12.0`.
+`@xuanling-rs/xuanling-dsh-memory@0.13.0`.
 
 ## What it is
 
@@ -31,20 +31,20 @@ process, artifact, or session tools are added.
 ## Requirements
 
 - DSH with the shipped `web` or `headless` profile.
-- Node.js 22.14 or newer.
+- Node.js `^24.22.3 || >=26.13.1`.
 - A DSH build that provides `@deepseek-ai/dsh-mcp-client` from the
-  `0.2.1-rc.2` capability channel.
+  `^0.4.0-rc.1` release line.
 - macOS ARM64, Linux x64 with glibc 2.35+, or Windows x64 with MSVC.
 
 ## Install
 
 ```sh
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-memory@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-memory@0.13.0
 ```
 
 Use `--profile headless` for the headless profile. A custom new profile name
 starts from the base bundle only and is not a runnable Web or Headless app.
-The command installs `@xuanling-rs/xuanling-mcp@0.12.0` inside the profile; no
+The command installs `@xuanling-rs/xuanling-mcp@0.13.0` inside the profile; no
 global npm package or `npx` is needed.
 
 ## Quickstart
@@ -73,8 +73,9 @@ global npm package or `npx` is needed.
   (`project_id` + `workspace_id`); ancestor scopes are walked only when asked.
 - `memory_review` requires an explicit user decision naming the proposal; an
   unreviewed candidate is a valid end state.
-- Model-facing flow: only `mcp_catalog__xuanling` is visible initially; search
-  it and activate one exact raw name per call.
+- Only `mcp_catalog__xuanling` appears initially. Use `activate` for one exact raw
+  name, `activate_many` for several, or `activate_group: "memory"` for all nine.
+  Search aliases such as `搜索记忆` do not activate tools or perform reviews.
 - Tool-call budget: 120 seconds. Public tool names are `mcp__xuanling__*`.
 
 ## Limits and safety
@@ -90,14 +91,13 @@ global npm package or `npx` is needed.
 
 ## Troubleshooting
 
-- **Only `mcp_catalog__xuanling` is visible.** Expected. Search it and
-  activate exact raw names, one per call.
+- **Only `mcp_catalog__xuanling` is visible.** Search the catalog and activate the required Memory tools.
 - **An activated tool does not appear.** Use the raw name without the
   `mcp__xuanling__` prefix; activations do not survive a restart.
 - **A candidate never becomes active.** It is awaiting review; call
   `memory_review` only on an explicit user decision.
-- **Startup fails.** Check Node.js 22.14+, platform support, and reinstall the
-  exact `0.12.0` version. Remove any other XuanLing runtime bundle.
+- **Startup fails.** Check Node.js `^24.22.3 || >=26.13.1`, platform support, and reinstall the
+  exact `0.13.0` version. Remove any other XuanLing runtime bundle.
 
 ## Links
 

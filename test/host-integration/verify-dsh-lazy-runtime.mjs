@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
+import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { realpath, stat } from "node:fs/promises";
+import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -10,6 +12,10 @@ import { parseArgs, requiredArg } from "../../npm/scripts/shared.mjs";
 const args = parseArgs(process.argv.slice(2));
 const profileRoot = path.resolve(requiredArg(args, "profile-root"));
 const bundleName = requiredArg(args, "bundle");
+const memoryBundle = "@xuanling-rs/xuanling-dsh-memory";
+if (bundleName !== memoryBundle && bundleName !== "@xuanling-rs/xuanling-dsh-tools") {
+  throw new Error(`--bundle must be ${memoryBundle} or @xuanling-rs/xuanling-dsh-tools`);
+}
 const expectedVersion = requiredArg(args, "expected-version");
 const workspaceRoot = await realpath(path.resolve(requiredArg(args, "workspace-root")));
 if (!(await stat(workspaceRoot)).isDirectory()) {
@@ -24,107 +30,92 @@ if (binaryOverride !== undefined && !(await stat(binaryOverride)).isFile()) {
 
 const profileRequire = createRequire(pathToFileURL(path.join(profileRoot, "package.json")));
 const wrapperPath = profileRequire.resolve(`${bundleName}/lazy-mcp-client.mjs`);
-const adapterPath = profileRequire.resolve(`${bundleName}/mcp-result-adapter.mjs`);
-const launcherPath = profileRequire.resolve("@xuanling-rs/xuanling-mcp/bin/xuanling-mcp.js");
-const officialBridgePath = profileRequire.resolve("@deepseek-ai/dsh-mcp-client");
+const bundleRequire = createRequire(wrapperPath);
+const launcherPath = bundleRequire.resolve("@xuanling-rs/xuanling-mcp/bin/xuanling-mcp.js");
+// Resolve the exact Cordis and registry peers of the installed bridge. The
+// server namespace and connection cleanup belong to a real Cordis fiber.
+const bridgeRequire = createRequire(bundleRequire.resolve("@deepseek-ai/dsh-mcp-client"));
+const peer = (name) => import(pathToFileURL(bridgeRequire.resolve(`@deepseek-ai/${name}`)).href);
+const { Context } = await peer("cordis");
+const { NativeToolRegistry } = await peer("dsh-tools/pipeline");
 const wrapper = await import(pathToFileURL(wrapperPath).href);
-const officialBridge = await import(pathToFileURL(officialBridgePath).href);
 
-const registered = new Map();
-const effectDisposers = [];
-const ctx = {
-  root: {},
-  logger: {
-    error() {},
-    info() {},
-    warn() {},
-  },
-  tools: {
-    register(definition) {
-      if (registered.has(definition.name)) {
-        throw new Error(`duplicate DSH tool registration: ${definition.name}`);
-      }
-      registered.set(definition.name, definition);
-      let disposed = false;
-      return () => {
-        if (disposed) return;
-        disposed = true;
-        if (registered.get(definition.name) === definition) registered.delete(definition.name);
-      };
-    },
-  },
-  effect(setup) {
-    const dispose = setup();
-    if (typeof dispose === "function") effectDisposers.push(dispose);
-    return dispose;
-  },
-};
-
-let report;
-try {
-  await wrapper.applyWithOfficialBridge(
-    ctx,
-    {
+async function probe(memory, memoryDb) {
+  const ctx = new Context();
+  const registered = new NativeToolRegistry();
+  const names = () => registered.getAll().map(({ name }) => name).sort();
+  const rawName = memory ? "memory_search" : "system_info";
+  const adapter = memory ? "schema-adapter.mjs" : "mcp-result-adapter.mjs";
+  try {
+    ctx.provide("tools", registered);
+    const fiber = await ctx.plugin(wrapper, {
       serverName: "xuanling",
       transport: "stdio",
       command: process.execPath,
       args: [
-        adapterPath,
-        "--binary",
-        binaryOverride ?? process.execPath,
-        "--",
+        profileRequire.resolve(`${bundleName}/${adapter}`),
+        "--binary", binaryOverride ?? process.execPath, "--",
         ...(binaryOverride === undefined ? [launcherPath] : []),
-        "--workspace-root",
-        workspaceRoot,
-        "--memory-db",
-        path.join(workspaceRoot, "memory.db"),
+        "--workspace-root", workspaceRoot, "--memory-db", memoryDb,
+        ...(memory ? ["--tool-profile", "memory"] : []),
       ],
       toolCallTimeoutMs: 120000,
-    },
-    officialBridge.apply,
-  );
+    });
+    const initialTools = names();
+    assert.deepEqual(initialTools, ["mcp_catalog__xuanling"]);
+    const catalog = registered.get("mcp_catalog__xuanling");
+    if (memory) {
+      await assert.rejects(catalog.execute({ query: "system_info", activate: "system_info" }), /XUANLING_CATALOG_UNKNOWN_TOOL/);
+      assert.deepEqual(names(), initialTools);
+    }
+    const activation = await catalog.execute({ query: rawName, activate: rawName });
+    assert.equal(activation.activated, rawName);
+    assert.deepEqual(activation.active_tools, [rawName]);
+    assert.deepEqual(names(), [`mcp__xuanling__${rawName}`, "mcp_catalog__xuanling"]);
+    const tool = registered.get(`mcp__xuanling__${rawName}`);
+    const input = memory ? {
+      namespace: "dsh-lazy-verifier", scope: { type: "global" }, query: "isolated probe", candidate_limit: 10, limit: 1,
+    } : {};
+    const { structuredContent } = await tool.execute(input, { signal: new AbortController().signal });
+    const surface = {
+      initial_tools: initialTools,
+      catalog_total: activation.total_tools,
+      activated: activation.activated,
+      active_tools: activation.active_tools,
+      final_tools: names(),
+    };
+    await fiber.dispose();
+    assert.deepEqual(names(), [], "lazy DSH plugin leaked registrations");
+    return { surface, structuredContent };
+  } finally {
+    await ctx.fiber.dispose();
+  }
+}
 
-  const initialTools = [...registered.keys()].sort();
-  if (initialTools.length !== 1 || initialTools[0] !== "mcp_catalog__xuanling") {
-    throw new Error(`lazy DSH surface mismatch: ${JSON.stringify(initialTools)}`);
+// Check the binary identity in its own short-lived context. Memory exposes
+// no system_info; test its actual nine-tool profile in a fresh loader below.
+const scratch = await mkdtemp(path.join(os.tmpdir(), "xuanling-dsh-lazy-"));
+try {
+  const { structuredContent: identity, surface } = await probe(false, path.join(scratch, "identity.db"));
+  assert.equal(identity?.xuanling_version, expectedVersion, "system_info version mismatch");
+  assert.equal(identity?.mcp_contract_version, "3", "system_info contract mismatch");
+  let selected = surface;
+  if (bundleName === memoryBundle) {
+    const memory = await probe(true, path.join(scratch, "memory.db"));
+    assert.equal(memory.surface.catalog_total, 9);
+    assert.equal(memory.structuredContent?.scope_mode, "exact");
+    assert.deepEqual(memory.structuredContent.items, []);
+    selected = memory.surface;
   }
-  const catalog = registered.get("mcp_catalog__xuanling");
-  const activation = await catalog.execute({ query: "system_info", activate: "system_info" });
-  const systemInfoTool = registered.get("mcp__xuanling__system_info");
-  if (systemInfoTool === undefined) {
-    throw new Error("catalog activation did not register mcp__xuanling__system_info");
-  }
-  const execution = { signal: new AbortController().signal };
-  const systemInfo = await systemInfoTool.execute({}, execution);
-  const identity = systemInfo?.structuredContent;
-  if (identity?.xuanling_version !== expectedVersion) {
-    throw new Error(
-      `system_info version mismatch: expected ${expectedVersion}, got ${JSON.stringify(identity?.xuanling_version)}`,
-    );
-  }
-  if (identity?.mcp_contract_version !== "3") {
-    throw new Error(
-      `system_info contract mismatch: expected 3, got ${JSON.stringify(identity?.mcp_contract_version)}`,
-    );
-  }
-
-  report = {
+  const report = {
     schema_version: 1,
     bundle: bundleName,
     runtime_source: binaryOverride === undefined ? "profile_launcher" : "candidate_binary",
-    initial_tools: initialTools,
-    catalog_total: activation.total_tools,
-    activated: activation.activated,
-    active_tools: activation.active_tools,
-    final_tools: [...registered.keys()].sort(),
+    ...selected,
     xuanling_version: identity.xuanling_version,
     mcp_contract_version: identity.mcp_contract_version,
   };
+  process.stdout.write(`${JSON.stringify(report)}\n`);
 } finally {
-  for (const dispose of effectDisposers.reverse()) await dispose();
+  await rm(scratch, { recursive: true, force: true });
 }
-
-if (registered.size !== 0) {
-  throw new Error(`DSH lazy verifier leaked registrations: ${JSON.stringify([...registered.keys()])}`);
-}
-process.stdout.write(`${JSON.stringify(report)}\n`);

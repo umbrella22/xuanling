@@ -1,5 +1,5 @@
 // Source dependency boundary, not a bundle/mounted browser claim. Uses the
-// native TypeScript stripping / TSX transform + ESM parser, not import regexes or a fake loader.
+// Vite TypeScript and TSX transform + ESM parser, not import regexes or a fake loader.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -24,10 +24,9 @@ const bundledDependencies = [
 ]
 const unsupportedChains = graph => graph.chains.filter(chain => !sharedExternals.includes(chain.at(-1)) && !bundledDependencies.includes(chain.at(-1)))
 function runtimeGraph(entry) {
-  // Node's actual ESM parser exposes static dependencies after native type
-  // stripping. This subprocess only parses; it does not link, build or mount.
+  // Node's actual ESM parser exposes static dependencies after Vite
+  // transformation. This subprocess only parses; it does not link, build or mount.
   const script = `
-    import { stripTypeScriptTypes } from 'node:module';
     import { transformWithOxc } from 'vite';
     import { SourceTextModule } from 'node:vm';
     import { readFileSync } from 'node:fs';
@@ -37,9 +36,7 @@ function runtimeGraph(entry) {
       if (visited.has(file)) return;
       visited.add(file);
       const input = readFileSync(file, 'utf8');
-      const source = file.endsWith('.tsx')
-        ? (await transformWithOxc(input, file, { lang: 'tsx', jsx: { runtime: 'automatic' } })).code
-        : stripTypeScriptTypes(input, { mode: 'transform' });
+      const source = (await transformWithOxc(input, file, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts', jsx: { runtime: 'automatic' } })).code;
       for (const specifier of new SourceTextModule(source, { identifier: file }).dependencySpecifiers) {
         if (specifier.startsWith('.')) await walk(resolve(dirname(file), specifier), [...chain, file]);
         else { external.push(specifier); chains.push([...chain, file, specifier]); }

@@ -171,7 +171,7 @@ test('W2.7.2 records: unknown path/raw fields and nonopaque artifact identities 
 })
 
 test('W2.7.2 records: canonical JSON preserves awkward valid business identities without loss', () => {
-  const value = JSON.parse('{"__proto__":{"valid":true},"constructor":"value","é":"é","2":2,"10":10,"quote":"\\\"","nested":[null,false,0]}')
+  const value = JSON.parse('{"__proto__":{"valid":true},"constructor":"value","é":"é","2":2,"10":10,"quote":"\\"","nested":[null,false,0]}')
   const bytes = canonicalJson(value)
   assert.deepEqual(JSON.parse(bytes), value)
   assert.equal(bytes.includes('é'), true)

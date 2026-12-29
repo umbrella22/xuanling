@@ -444,3 +444,25 @@ fn edit_batch_cancelled_before_apply_writes_nothing() {
     assert_eq!(error.code, ToolErrorCode::Cancelled);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "before");
 }
+
+#[test]
+fn edit_batch_reports_byte_columns_in_the_current_working_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("locations.txt");
+    let before = "标记:x\r\noriginal\n";
+    std::fs::write(&path, before).unwrap();
+    let req = request(vec![batch_file(
+        &path,
+        before.as_bytes(),
+        vec![edit("original", " x"), edit("x", "y")],
+    )]);
+    let err = fs::fs_edit_batch(&context(), &req).unwrap_err();
+    assert_eq!(err.code, ToolErrorCode::Conflict);
+    assert_eq!(err.details["edit_index"], 1);
+    assert_eq!(err.details["matches"], 2);
+    assert_eq!(
+        err.details["locations"],
+        serde_json::json!([{"line":1,"column":8}, {"line":2,"column":2}])
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), before);
+}

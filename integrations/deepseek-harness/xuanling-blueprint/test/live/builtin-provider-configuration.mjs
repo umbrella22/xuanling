@@ -1,8 +1,6 @@
 // Installed public catalog only. Importing this helper does not read credentials,
 // configure a real profile, start a Host, or dispatch a provider request.
-// pi-ai's ./providers/* export is import-only; require.resolve cannot resolve
-// it. This installed ESM artifact exposes the same public catalog function.
-import { getBuiltinModels } from '../../../../../test/blueprint/node_modules/@earendil-works/pi-ai/dist/providers/all.js'
+import { getBuiltinModels } from '../../../../../test/blueprint/capabilities/pi-catalog.mjs'
 import { LiveJourneyError } from './live-diagnostic-evidence.mjs'
 export const BUILTIN_PROVIDERS = Object.freeze(['deepseek', 'zai-coding-cn'])
 export const BUILTIN_CONFIGURATION_ERROR_CODES = Object.freeze([

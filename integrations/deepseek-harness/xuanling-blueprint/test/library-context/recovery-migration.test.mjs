@@ -1,3 +1,4 @@
+import { fixtureWorkspaces, fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 /**
  * T12 (C-06/C-12): Run records capture the frozen execution context; record 2
  * stays readable; an unknown record version is rejected without rewriting.
@@ -9,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { BlueprintService } from '../../src/index.ts'
 import { openBlueprintDomain, RunStore } from '../../src/persistence/index.ts'
 
@@ -29,8 +29,8 @@ async function fixture(t) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${join(root, 'profile')}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  new ToolRuntime(ctx, { mode: 'native' })
-  ctx.provide('workspaceRegistry', { list: () => [{ id: 'ws-a', title: 'Alpha', path: workspace, sessionIds: [] }] })
+  fixtureTools(ctx)
+  ctx.provide('workspaceRegistry', fixtureWorkspaces({ list: () => [{ id: 'ws-a', title: 'Alpha', path: workspace, sessionIds: [] }] }))
   await ctx.plugin(BlueprintService, { workspaceRoot: workspace })
   const service = ctx.blueprint
   const runtimeRoot = join(realpathSync(workspace), '.xuanling')

@@ -7,7 +7,30 @@ import { canvasDefinitions } from '../../../../../test/blueprint/capabilities/ca
 import { zh, en } from '../../src/client/shared/i18n/locales.ts'
 import { BlueprintWorkspace } from '../../src/client/features/authoring/logic/workspace/workspace-controller.ts'
 import { BlueprintRemoteError } from '../../src/client/adapters/host/remote.ts'
-import { adoptUserNodes } from '@xyflow/system'
+import { adoptUserNodes, getViewportForBounds, NodeChangeset } from '@xyflow/system'
+import { conversationFitPadding, editorFitPadding } from '../../src/client/features/authoring/presenters/canvas-presentation.ts'
+
+test('installed Flow fits with proportional editor and conversation margins on wide and tall graphs', () => {
+  for (const [padding, horizontal, vertical] of [
+    [editorFitPadding, 0.2, 0.2],
+    [conversationFitPadding, 0.06, 0.16]
+  ]) {
+    for (const [width, height] of [
+      [1027, 917],
+      [1920, 1080]
+    ]) {
+      for (const [w, h] of [
+        [440, 244],
+        [240, 720]
+      ]) {
+        const view = getViewportForBounds({ x: 60, y: 60, width: w, height: h }, width, height, 0.1, 3, padding)
+        // The renderer rounds each inset down to whole pixels.
+        const ideal = Math.min(width / ((1 + horizontal) * w), height / ((1 + vertical) * h), 3)
+        assert.ok(Math.abs(view.zoom - ideal) <= 2 / Math.min(w, h), `incorrect viewport: ${JSON.stringify(view)}`)
+      }
+    }
+  }
+})
 
 const key = Symbol.for('blueprint.test.presentation'),
   seat = { active: null }
@@ -293,10 +316,12 @@ test('group frame is presentation-only, isolated from executable selection/delet
     editor.nodes.map(n => [n.id, n.x, n.y]),
     positions
   )
-  flowOf(f).props.onNodesChange([
-    { type: 'select', id: frame.id, selected: true },
-    { type: 'position', id: frame.id, position: { x: 999, y: 999 } }
-  ])
+  flowOf(f).props.onNodesChange(
+    new NodeChangeset([
+      { type: 'select', id: frame.id, selected: true },
+      { type: 'position', id: frame.id, position: { x: 999, y: 999 } }
+    ])
+  )
   assert.deepEqual([...editor.selection], ids)
   flowOf(f).props.onSelectionChange({ nodes: [frame, ...flowOf(f).props.nodes.filter(n => ids.includes(n.id))], edges: [] })
   assert.deepEqual([...editor.selection], ids)

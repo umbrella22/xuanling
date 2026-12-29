@@ -48,37 +48,33 @@ light/dark theme settings.*
 
 ## Requirements
 
-- A DSH Web profile. The current development and CI fixture is DSH `0.2.1-rc.2` from the `next`
-  channel. The public runtime peer floor is `>=0.2.1-alpha.5`; the compatibility preflight compares
-  prerelease versions.
+- A DSH Web profile with `engines.dsh` matching `^0.4.0-rc.1`. The build and integration tests
+  target DSH `0.4.0-rc.1` and Cordis `4.3.0`.
 - A configured model provider in DSH for workflows with Agent tasks. Input → Output graphs run
   without a model.
-- Node.js 22.14 or newer only when building the plugin from source.
-- The native Agent Teams profile enabled separately when using TeamStage.
+- Node.js `^24.22.3 || >=26.13.1` and pnpm 12.31.0 for source builds.
+- For TeamStage, enable Agent Teams for the root session using the session menu.
 
 ## Install
 
 Install the published package into the same profile that serves your DSH Web UI:
 
 ```sh
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.13.0
 ```
 
 Restart that profile and refresh the DSH page. Replace `web` with the profile you use. A new custom
 profile contains only the base bundle and does not include the Web application.
 
-Release `0.12.0` targets the DSH `next` capability channel, with development and harness dependencies
-pinned to `0.2.1-rc.2` and a public runtime peer floor of `>=0.2.1-alpha.5`. Keep DSH packages within
-one profile on the same channel. See [Development](#development) for a linked checkout build.
+Use a release whose engine range matches the host. The current source uses the 0.4 Agent,
+Session and tool registries. See [Development](#development) for a checkout build.
 
-**Compatibility break since 0.7.0.** Release `0.12.0` uses definition schema v2. Definitions saved by the
+**Compatibility break since 0.7.0.** Release `0.13.0` uses definition schema v2. Definitions saved by the
 published `0.6.1` package (schema v1, including the removed `toolCall`, `scriptCall`, `subflow` and
 `iteration` nodes) are rejected with `blueprint/definition-invalid` and cannot be opened or run.
 Use the [Blueprint migration Skill](../xuanling-skills/skills/xuanling-blueprint-migrate/SKILL.md)
 to prepare and validate a separate copy, or keep using `0.6.1` for the original workflows.
 Migration is manual; installing the new package does not rewrite definitions or Run history.
-
-TeamStage additionally requires the native Agent Teams profile to be enabled explicitly.
 
 
 The sidebar groups the current profile's global library and registered workspace libraries.
@@ -367,7 +363,7 @@ output contract. The managed input closes when the Attempt finishes, is cancelle
 or requires recovery; its history remains readable. Uncertain message delivery
 retains the draft and retries the same request identity.
 
-The main Agent prepares and starts the graph. With the native Team profile enabled,
+The main Agent prepares and starts the graph. With Agent Teams enabled for the root session,
 the Lead uses the same entry path. Child calls do not create an extra mandatory
 Lead summary: aggregation remains in the nodes declared by the graph.
 

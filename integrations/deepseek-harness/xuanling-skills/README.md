@@ -4,7 +4,7 @@ English | [Simplified Chinese](README-ZH.md)
 
 **Three on-demand XuanLing workflow Skills and the strict XuanLing overwrite
 policy for DeepSeek Harness.** Registers no MCP server and ships no binary.
-Package `@xuanling-rs/xuanling-dsh-skills@0.12.0`.
+Package `@xuanling-rs/xuanling-dsh-skills@0.13.0`.
 
 ## What it is
 
@@ -35,9 +35,9 @@ Adds workflow guidance and host guardrails to a DSH profile:
 ## Requirements
 
 - DSH with the shipped `web` or `headless` profile.
-- Node.js 22.14 or newer.
+- Node.js `^24.22.3 || >=26.13.1`.
 - A DSH build that provides `@deepseek-ai/dsh-skill-filesystem` from the
-  `0.2.1-rc.2` capability channel.
+  `^0.4.0-rc.1` release line.
 - Exactly one XuanLing runtime bundle in the same profile.
 
 ## Install
@@ -46,11 +46,11 @@ Install it together with the runtime bundle you selected:
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-memory@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 ```
 
-Replace `xuanling-dsh-memory` with `xuanling-dsh-tools@0.12.0` for the full
+Replace `xuanling-dsh-memory` with `xuanling-dsh-tools@0.13.0` for the full
 catalog. Use `--profile headless` for the headless profile; a custom new
 profile name starts from the base bundle only. No global package is needed.
 
@@ -76,12 +76,12 @@ profile name starts from the base bundle only. No global package is needed.
 ## Upgrade Blueprint definitions
 
 The [Blueprint migration Skill](skills/xuanling-blueprint-migrate/SKILL.md)
-was introduced in `0.7.0` and is included in `0.12.0`; the earlier `0.6.1` package does not include it. Install
+was introduced in `0.7.0` and is included in `0.13.0`; the earlier `0.6.1` package does not include it. Install
 the skills bundle into the profile that runs the target Blueprint version,
 then restart the profile:
 
 ```sh
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-skills@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-skills@0.13.0
 ```
 
 Ask the DSH Agent:
@@ -132,7 +132,7 @@ directory, including `references/`, and invoke `$xuanling-blueprint-migrate`.
 ## Troubleshooting
 
 - **Skills do not appear.** Restart, confirm the `xuanling-skills` provider
-  in `--dump-config`, and reinstall the exact `0.12.0` version.
+  in `--dump-config`, and reinstall the exact `0.13.0` version.
 - **The overwrite guard does not fire.** Check the exact public name; the
   replacement bundle exposes `write` instead, so the guard does not apply
   there.

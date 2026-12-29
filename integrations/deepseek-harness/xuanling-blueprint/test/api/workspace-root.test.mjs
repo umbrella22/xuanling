@@ -1,3 +1,4 @@
+import { fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -5,7 +6,6 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { WORKFLOW_HOST_APPROVAL } from '../../src/service/apply-service.ts'
 import { BlueprintService } from '../../src/index.ts'
 
@@ -27,7 +27,7 @@ async function open(root, options = {}) {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(`${root}/`).href
   ctx.provide('systemPrompt', { tools: () => () => {} })
-  new ToolRuntime(ctx, { mode: 'native' })
+  fixtureTools(ctx)
   await ctx.plugin(BlueprintService, { workspaceRoot: root, ...options })
   return ctx
 }

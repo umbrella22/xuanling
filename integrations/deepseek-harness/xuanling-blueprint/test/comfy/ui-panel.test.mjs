@@ -561,7 +561,7 @@ for (const [name, viewportRaw] of [
       frames[0]()
       f.render()
       f.render()
-      assert.deepEqual(f.calls, [['fitView', { duration: 0, padding: 0.2 }]])
+      assert.deepEqual(f.calls, [['fitView', { duration: 0, padding: '8.333333333333334%' }]])
       const root = one(f.tree, n => n.props['data-bp-canvas'] === 'root')
       assert.equal(root.props['data-bp-mode'], 'pan')
       assert.equal(root.props['data-bp-motion'], 'on')
@@ -591,8 +591,8 @@ test('C08 manual fit and fit selection remain explicit after saved viewport rest
   keydown(false)
   keydown(true)
   assert.deepEqual(f.calls, [
-    ['fitView', { duration: 0, padding: 0.2 }],
-    ['fitView', { duration: 0, padding: 0.2, nodes: [{ id: 'a' }] }]
+    ['fitView', { duration: 0, padding: '8.333333333333334%' }],
+    ['fitView', { duration: 0, padding: '8.333333333333334%', nodes: [{ id: 'a' }] }]
   ])
   assert.deepEqual(f.workspace.editor.exportDefinition(), before)
   assert.deepEqual([...f.values], stored)
@@ -635,7 +635,7 @@ test('C09 locked actual Panel disables Import entry and retains native viewport 
   })
   assert.deepEqual(f.calls, [['viewport', { x: -80, y: 0, zoom: 1 }]])
   canvasKey(f, 'f')
-  assert.deepEqual(f.calls.at(-1), ['fitView', { duration: 0, padding: 0.2 }])
+  assert.deepEqual(f.calls.at(-1), ['fitView', { duration: 0, padding: '8.333333333333334%' }])
   canvasKey(f, 'v')
   assert.equal(action(f, 'import-blueprint').props.disabled, false)
   assert.deepEqual(f.workspace.editor.exportDefinition(), before)

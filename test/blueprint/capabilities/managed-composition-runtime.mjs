@@ -30,7 +30,7 @@ function observe(ctx, publish) {
   const safeId = value => (typeof value === 'string' && /^[A-Za-z0-9_.:/-]{1,200}$/.test(value) ? value : undefined)
   const flush = () => publish(facts)
   ctx.on('agent/created', ({ agent }) => {
-    facts.teamAvailable = !!ctx.get('agentTeams')
+    if (agent.session.header.origin !== 'subagent') facts.teamAvailable = ctx.agentTeams.isEnabled(agent)
     facts.agents.push({ sessionId: agent.id, preset: ctx.get('permissionPresets')?.current(agent.session) })
     flush()
   })
@@ -154,7 +154,7 @@ const methods = new Set([
   'session/prompt',
   'session/list',
   'session/projections',
-  'session/page',
+  'session/events',
   'blueprint/ping',
   'blueprint/loadDefinition',
   'blueprint/listDefinitions',
@@ -392,6 +392,7 @@ export async function createHarness({ keyConfig, providerName, reportDir, team, 
       {
         mode: 'live',
         installMode: 'linked',
+        team,
         keyFile,
         providerBaseUrl: selected.base_url,
         providerModel: selected.model,
@@ -403,7 +404,7 @@ export async function createHarness({ keyConfig, providerName, reportDir, team, 
           const module = join(root, 'managed-observer.mjs')
           writeFileSync(
             module,
-            `import {writeFileSync,renameSync} from 'node:fs';\nexport const inject=['agents','llm','tools'];\nconst observe=${observe.toString()};\nexport function apply(ctx){observe(ctx,facts=>{const path=${JSON.stringify(factsFile)};writeFileSync(path+'.next',JSON.stringify(facts),{mode:0o600});renameSync(path+'.next',path)})}\n`,
+            `import {writeFileSync,renameSync} from 'node:fs';\nexport const inject=['agents','llm','tools','agentTeams'];\nconst observe=${observe.toString()};\nexport function apply(ctx){observe(ctx,facts=>{const path=${JSON.stringify(factsFile)};writeFileSync(path+'.next',JSON.stringify(facts),{mode:0o600});renameSync(path+'.next',path)})}\n`,
             { mode: 0o600 }
           )
           return { workspaceRoot: root, runtimeRoot: join(root, '.xuanling'), operatorModules: [module] }
@@ -415,10 +416,9 @@ export async function createHarness({ keyConfig, providerName, reportDir, team, 
     const manifestFile = join(profile.profileDir, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
     manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-experimental-auto-review')
-    if (team) manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-experimental-agent-team-profile')
     writeFileSync(manifestFile, JSON.stringify(manifest), { mode: 0o600 })
     receipt.environment = {
-      dsh: '0.2.1-rc.2',
+      dsh: '0.4.0-rc.1',
       installMode: 'linked-build',
       platform: `${process.platform}/${process.arch}`,
       team,

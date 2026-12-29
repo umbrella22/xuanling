@@ -21,7 +21,7 @@ export function applyCanvasNodeChanges(editor: GraphEditor, changes: NodeChange[
   editor.setSelection(selection)
 }
 
-export function applyCanvasEdgeSelection(current: string[], changes: EdgeChange[]): string[] {
+export function applyCanvasEdgeSelection(current: string[], changes: Iterable<EdgeChange>): string[] {
   const selection = new Set(current)
   for (const change of changes) {
     if (change.type !== 'select') continue

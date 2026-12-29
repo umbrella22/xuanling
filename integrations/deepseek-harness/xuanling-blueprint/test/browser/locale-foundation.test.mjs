@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
+import { transformWithOxc } from 'vite'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
@@ -118,15 +118,16 @@ test('C-01 every current durable Run and Attempt state has bilingual display cop
   for (const state of known) assert.ok(Object.hasOwn(en, `state.${state}`), state)
 })
 
-test('C-01 locale/framework imports erase fully from the browser bootstrap runtime graph', () => {
-  const locales = stripTypeScriptTypes(readFileSync(resolve(packageRoot, 'src/client/shared/i18n/locales.ts'), 'utf8'), { mode: 'transform' })
-  const bootstrap = stripTypeScriptTypes(readFileSync(resolve(packageRoot, 'src/client/index.ts'), 'utf8'), { mode: 'transform' })
+test('C-01 locale/framework imports erase fully from the browser bootstrap runtime graph', async () => {
+  const compile = async file => (await transformWithOxc(readFileSync(resolve(packageRoot, file), 'utf8'), file, { lang: 'ts' })).code
+  const locales = await compile('src/client/shared/i18n/locales.ts')
+  const bootstrap = await compile('src/client/index.ts')
   assert.equal(locales.includes('@deepseek-ai/dsh-client-ui-slots'), false, 'NAMESPACE_AUGMENTATION_IS_TYPE_ONLY')
   assert.equal(bootstrap.includes('@deepseek-ai/dsh-client-locale/client'), false, 'NO_SECOND_LOCALE_RUNTIME')
   const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'))
   const lock = readPnpmLock(packageRoot)
   for (const name of ['@deepseek-ai/dsh-client-locale', '@deepseek-ai/dsh-client-ui-slots']) {
-    assert.equal(manifest.devDependencies[name], '0.2.1-rc.2')
+    assert.equal(manifest.devDependencies[name], '0.4.0-rc.1')
     assert.equal(manifest.dependencies?.[name], undefined, 'FRAMEWORK_TYPES_STAY_DEV_ONLY')
     assert.equal(hasPnpmImporterDependency(lock, 'devDependencies', name, manifest.devDependencies[name]), true)
   }

@@ -104,7 +104,7 @@ test('C-14 host catalog is DSH-first and appends definition resources without sh
         }
       if (name === 'tools')
         return {
-          schemas: () => [
+          getAll: () => [
             { name: 'mcp__search__query', description: 'Search' },
             { name: 'run_code', description: 'reserved' }
           ]
@@ -173,16 +173,12 @@ function readyTeamHost() {
   }
   const services = {
     agents: { create: forbidden('agent-create') },
-    tools: { get: () => undefined, restrict: forbidden('tool-restrict'), guard: forbidden('tool-guard') },
+    tools: { get: () => undefined, getRegistration: () => undefined, restrict: forbidden('tool-restrict'), guard: forbidden('tool-guard') },
     agentPresets: { register: forbidden('preset-register') },
     loader: { entries: () => [{ options: { name: 'example-plugin' } }] },
     sessions: { get: forbidden('session-get'), flush: forbidden('session-flush') },
-    subagents: { getProvider: name => ({ prepareContinuable: forbidden('subagent-prepare'), inheritsParentContext: name === 'fork' }) },
-    agentTeams: Object.fromEntries(
-      ['membership', 'listMembers', 'createTask', 'spawnTeammate', 'sendMessage', 'getTask', 'listTasks', 'updateTask', 'waitForChange', 'interrupt'].map(
-        name => [name, forbidden(`team-${name}`)]
-      )
-    )
+    subagents: { getProvider: name => ({ continuable: true, inheritsParentContext: name === 'fork' }) },
+    agentTeams: Object.fromEntries(['isEnabled', 'createTask', 'getTask', 'listTasks', 'updateTask'].map(name => [name, forbidden(`team-${name}`)]))
   }
   return { ctx: { get: name => services[name] }, effects }
 }

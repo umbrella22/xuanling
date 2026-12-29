@@ -262,7 +262,10 @@ def check_sources(root: Path) -> str:
         for number, line in production_lines(text):
             # This exact patch disables a native DSH plugin. It is not a
             # Bridge DB operation and does not exempt the adapter from scans.
-            if path.name == "dsh.rs" and line.strip() == r'"- id: session-query-sqlite\n  disabled: true\n",':
+            if path.name == "dsh.rs" and line.strip() in {
+                r'"- id: session-query-sqlite\n  disabled: true\n",',
+                r'"- id: session-search-sqlite\n  disabled: true\n",',
+            }:
                 continue
             for label, pattern, allowed in SOURCE_PATTERNS:
                 if path.name in allowed:

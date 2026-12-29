@@ -12,7 +12,7 @@ import {
   PUBLISH_RECONCILIATION_DELAYS_MS,
   reconcilePublishedIntegrity,
 } from "../scripts/registry-release.mjs";
-import { resolveCommandForPlatform } from "../scripts/shared.mjs";
+import { parsePackResult, resolveCommandForPlatform } from "../scripts/shared.mjs";
 import { describeProjection } from "../scripts/zcode-promotion-lib.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
@@ -34,6 +34,16 @@ function workflowJob(source, name) {
     : start + marker.length + nextJob.index;
   return source.slice(start, end);
 }
+
+test("npm pack resolves the one requested package, never an unrelated tarball", () => {
+  const name = "@scope/pkg";
+  const entry = { name, version: "1.2.3", filename: "scope-pkg-1.2.3.tgz", files: [] };
+  const parse = (value) => parsePackResult(JSON.stringify(value), name);
+  assert.deepEqual(parse({ [name]: entry }), entry);
+  for (const value of [{}, { other: entry }, { [name]: entry, other: entry }, { [name]: { ...entry, name: "other" } }]) {
+    assert.throws(() => parse(value), /npm pack/);
+  }
+});
 
 test("shared runner invokes the Windows npm CLI directly without rewriting native executables", () => {
   const npmCliPath = "C:\\node\\node_modules\\npm\\bin\\npm-cli.js";
@@ -65,6 +75,12 @@ test("synthetic release fixture is hash-pinned before distribution tests use it"
 test("registry integrity reconciliation has exact publish, skip, and failure states", () => {
   const expectedIntegrity = "sha512-fixture";
   const specifier = "@xuanling-rs/xuanling-mcp@0.2.4";
+  for (const value of [[], [""], [expectedIntegrity, expectedIntegrity], [null], expectedIntegrity]) {
+    assert.throws(
+      () => classifyIntegrityLookup({ stdout: JSON.stringify(value), stderr: "" }, { expectedIntegrity, specifier }),
+      /expected one nonempty value/,
+    );
+  }
   assert.deepEqual(
     classifyIntegrityLookup({ stdout: "", stderr: "npm ERR! E404", exitCode: 1 }, {
       expectedIntegrity,
@@ -73,14 +89,14 @@ test("registry integrity reconciliation has exact publish, skip, and failure sta
     { action: "publish" },
   );
   assert.deepEqual(
-    classifyIntegrityLookup({ stdout: `${JSON.stringify(expectedIntegrity)}\n`, stderr: "" }, {
+    classifyIntegrityLookup({ stdout: `${JSON.stringify([expectedIntegrity])}\n`, stderr: "" }, {
       expectedIntegrity,
       specifier,
     }),
     { action: "skip", integrity: expectedIntegrity },
   );
   assert.throws(
-    () => classifyIntegrityLookup({ stdout: '"sha512-other"\n', stderr: "" }, {
+    () => classifyIntegrityLookup({ stdout: '["sha512-other"]\n', stderr: "" }, {
       expectedIntegrity,
       specifier,
     }),
@@ -112,7 +128,7 @@ test("published packages tolerate six minutes of delayed registry visibility", a
       if (lookups < PUBLISH_RECONCILIATION_DELAYS_MS.length) {
         return { stdout: "", stderr: "npm ERR! E404", exitCode: 1 };
       }
-      return { stdout: `${JSON.stringify(expectedIntegrity)}\n`, stderr: "" };
+      return { stdout: `${JSON.stringify([expectedIntegrity])}\n`, stderr: "" };
     },
     sleep: async (delayMs) => waits.push(delayMs),
     specifier,
@@ -158,7 +174,7 @@ if (command === "view") {
     process.exit(1);
   }
   writeFileSync(process.env.STATE_FILE, JSON.stringify(state));
-  console.log(JSON.stringify(state.integrity));
+  console.log(JSON.stringify([state.integrity]));
   process.exit(0);
 }
 if (command === "publish") {

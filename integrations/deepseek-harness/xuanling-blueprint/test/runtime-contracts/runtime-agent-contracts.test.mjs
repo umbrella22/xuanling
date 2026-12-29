@@ -45,7 +45,7 @@ function assertDenial(result, message) {
 test('C-02 undeclared business tools: real public setup explicitly denies inherited capabilities', async t => {
   const h = await harness(t, {
     onTurn: async call => {
-      call.visible = call.agent.ctx.tools.schemas(call.agent).map(tool => tool.name)
+      call.visible = call.agent.ctx.tools.getAll(call.agent).map(tool => tool.name)
       call.result = await executeTool(call, 'read_allowed')
       call.finish()
     }
@@ -65,7 +65,7 @@ test('C-02 declared binding: production driver passes exact binding union to rea
     onTurn: async call => {
       call.allowed = await executeTool(call, 'read_allowed')
       call.other = await executeTool(call, 'write_other')
-      call.visible = call.agent.ctx.tools.schemas(call.agent).map(tool => tool.name)
+      call.visible = call.agent.ctx.tools.getAll(call.agent).map(tool => tool.name)
       call.finish()
     }
   })
@@ -196,7 +196,7 @@ test('C-02 setup rollback: missing actual Tools service must not publish an unre
 test('C-02 PTC transport: run_code may transport only effective terminal tool bindings', async t => {
   let sdkNames, nestedResults
   const h = await harness(t, {
-    mode: 'both',
+    mode: 'ptc',
     config: { toolBindings: bindings },
     ptcRun: async request => {
       const functions = request.bindings.find(binding => binding.global === 'tools').functions
@@ -204,7 +204,7 @@ test('C-02 PTC transport: run_code may transport only effective terminal tool bi
       const read = await functions.read_allowed({})
       const write = functions.write_other ? await functions.write_other({}) : undefined
       nestedResults = { read, write }
-      return { logs: [], value: 'transport completed' }
+      return { output: [{ type: 'text', text: 'transport completed' }] }
     },
     onTurn: async call => {
       call.transport = await executeTool(call, 'run_code', { description: 'policy contract', code: 'return await tools.read_allowed({})' })
@@ -214,7 +214,8 @@ test('C-02 PTC transport: run_code may transport only effective terminal tool bi
   await runSaved(h, definition([agentNode({ toolsetRefs: ['readset'] })], bindingResources))
   assert.equal(h.host.calls[0].transport.isError, false, 'control: run_code is transport, not a business-tool wildcard')
   assert.deepEqual(sdkNames, ['read_allowed'], 'C-02: actual PTC SDK currently exposes undeclared terminal capabilities')
-  assert.deepEqual(nestedResults.read, { ok: true })
+  assert.deepEqual(nestedResults.read.value, { ok: true })
+  assert.equal(nestedResults.read.text, 'controlled tool completed')
   assert.equal(nestedResults.write, undefined)
   assert.deepEqual(h.effects, ['read_allowed'])
 })
@@ -315,7 +316,7 @@ for (const denyParent of [false, true]) {
   test(`C-03 PTC parent ${denyParent ? 'denied' : 'committed'}: nested structured result waits for authoritative transport outcome`, async t => {
     let nestedCommitted = false
     const h = await harness(t, {
-      mode: 'both',
+      mode: 'ptc',
       ptcRun: async request => {
         const functions = request.bindings.find(binding => binding.global === 'tools').functions
         // Actual DSH SDK subdispatch preserves exec.parent/token. No mock capture.
@@ -323,7 +324,7 @@ for (const denyParent of [false, true]) {
           await functions.structured_output({ answer: 42 })
           nestedCommitted = true
         }
-        return { logs: [], value: 'nested submitted' }
+        return { output: [{ type: 'text', text: 'nested submitted' }] }
       },
       onTurn: async call => {
         call.transport = await executeTool(call, 'run_code', {
@@ -355,7 +356,7 @@ for (const denyParent of [false, true]) {
     const child = finalNotifications.find(event => event.name === 'structured_output')
     const parent = finalNotifications.find(event => event.name === 'run_code')
     assert.equal(child.isError, false)
-    assert.equal(child.parent, parent.token, 'C-03: opaque parent correlation, not guessed callId')
+    assert.equal(child.parent.token, parent.token, 'C-03: opaque parent correlation, not guessed callId')
     assert.equal(parent.isError, denyParent)
   })
 }

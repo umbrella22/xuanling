@@ -131,7 +131,7 @@ function fixture(options = {}) {
       }
     ])
   )
-  const host = resolveBlueprintHost({ get: key => (key === 'remote.blueprint' ? blueprint : undefined) })
+  const host = resolveBlueprintHost({ get: key => (key === 'remote:blueprint' ? blueprint : undefined) })
   const workspace = new BlueprintWorkspace(host, options.storage)
   return {
     blueprint,
@@ -181,7 +181,7 @@ test('C-09 import layout: production initialization keeps restored coordinates i
   assert.deepEqual(f.workspace.editor.exportLayout().nodes.worker, layout.nodes.worker, 'LAYOUT_INITIALIZATION_PRESERVED')
   assert.equal(f.workspace.editor.canUndo, false)
 })
-test('C-08 client entry: a real remote.blueprint namespace is recognized as the host link', async t => {
+test('C-08 client entry: a real remote:blueprint namespace is recognized as the host link', async t => {
   const f = fixture()
   const requested = []
   let registered
@@ -200,7 +200,7 @@ test('C-08 client entry: a real remote.blueprint namespace is recognized as the 
   assert.equal(registrations.length, 1)
   const installedLocale = registrations[0].factory(id => {
     if (id === 'react' || id === 'react/jsx-runtime') return require(id)
-    assert.ok(['@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-store'].includes(id), `UNEXPECTED_LOCALE_DEPENDENCY:${id}`)
+    assert.ok(['@deepseek-ai/dsh-client-ui-primitives/client', '@deepseek-ai/dsh-client-store'].includes(id), `UNEXPECTED_LOCALE_DEPENDENCY:${id}`)
     return new Proxy(
       {},
       {
@@ -242,7 +242,7 @@ test('C-08 client entry: a real remote.blueprint namespace is recognized as the 
     async $mount(contribution) {
       assert.equal(contribution.package, '@xuanling-rs/xuanling-dsh-blueprint')
       mounts += 1
-      const withdraw = context.provide('remote.blueprint', f.blueprint)
+      const withdraw = context.provide('remote:blueprint', f.blueprint)
       return async () => {
         await withdraw()
       }
@@ -262,7 +262,7 @@ test('C-08 client entry: a real remote.blueprint namespace is recognized as the 
     }
   })
   assert.ok(host, 'REMOTE_BLUEPRINT_NAMESPACE')
-  assert.deepEqual(requested, ['remote.blueprint'])
+  assert.deepEqual(requested, ['remote:blueprint'])
   await host.listDefinitions()
   assert.equal(f.calls[0][0], 'listDefinitions')
   const callsBeforeDispose = structuredClone(f.calls)
@@ -270,13 +270,13 @@ test('C-08 client entry: a real remote.blueprint namespace is recognized as the 
   assert.equal(rows.size, 0, 'entry disposal releases both seats')
   assert.equal(slotDisposals, 2, 'slot callback disposers are actually invoked')
   assert.equal(registered, undefined)
-  assert.equal(context.get('remote.blueprint'), undefined, 'entry disposal withdraws its namespace')
+  assert.equal(context.get('remote:blueprint'), undefined, 'entry disposal withdraws its namespace')
   assert.equal(locale.bind(BLUEPRINT_LOCALE)('panel.label'), 'panel.label', 'entry disposal releases its dictionaries')
   await fiber.dispose()
   assert.equal(slotDisposals, 2, 'repeated disposal does not replay slot cleanup')
   assert.deepEqual(f.calls, callsBeforeDispose, 'cleanup never sends a business command')
 })
-test('C-08 client entry: root-remote methods must never be selected instead of remote.blueprint', async () => {
+test('C-08 client entry: root-remote methods must never be selected instead of remote:blueprint', async () => {
   const f = fixture()
   const rootReads = []
   const requested = []
@@ -292,13 +292,13 @@ test('C-08 client entry: root-remote methods must never be selected instead of r
   const host = resolveBlueprintHost({
     get(key) {
       requested.push(key)
-      return key === 'remote.blueprint' ? f.blueprint : root
+      return key === 'remote:blueprint' ? f.blueprint : root
     }
   })
   await host.inspectRun('fixture-run')
   await host.startRun(definition.id, 'document-1', '{}', 'source-request')
   assert.deepEqual(rootReads, [], 'REMOTE_ROOT_NOT_SELECTED')
-  assert.deepEqual(requested, ['remote.blueprint'])
+  assert.deepEqual(requested, ['remote:blueprint'])
   assert.equal(f.calls.length, 2)
 })
 test('C-08 valid definition and host methods expose executable save-before-Run, not local run fabrication', async () => {
@@ -520,7 +520,7 @@ function bindingFixture(
       }
     ])
   )
-  const host = resolveBlueprintHost({ get: key => (key === 'remote.blueprint' ? blueprint : undefined) })
+  const host = resolveBlueprintHost({ get: key => (key === 'remote:blueprint' ? blueprint : undefined) })
   return {
     host,
     storage,

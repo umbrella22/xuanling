@@ -5,18 +5,19 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire, stripTypeScriptTypes } from 'node:module'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename as pathBasename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
+import { transformWithOxc } from 'vite'
 import { parseAst } from 'vite/rolldown/parseAst'
 import { hasPnpmImporterDependency, readPnpmLock } from './pnpm-lock.mjs'
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url))
-const VERSION = '0.2.1-rc.2'
-const MINIMUM_RANGE = '>=0.2.1-alpha.5'
+const VERSION = '0.4.0-rc.1'
+const MINIMUM_RANGE = '^0.4.0-rc.1'
 const REQUIRED = ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session']
 const SOURCE_FILES = [
   'src/index.ts',
@@ -30,8 +31,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function imports(source, filename = 'runtime.mjs') {
   const entries = []
-  const normalized = filename.endsWith('.ts') ? stripTypeScriptTypes(source, { mode: 'transform' }) : source
-  const ast = parseAst(normalized, undefined, filename)
+  const ast = parseAst(source, undefined, filename)
   for (const node of ast.body) {
     if ((node.type === 'ImportDeclaration' || node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration') && node.source?.value) {
       entries.push({ name: node.source.value, kind: 'static' })
@@ -68,6 +68,7 @@ test('public runtime peers declare a minimum while development dependencies stay
     [],
     'DSH public peers must expose the supported minimum, not an exact development tuple'
   )
+  assert.equal(manifest.engines.dsh, MINIMUM_RANGE)
   for (const [root, section] of [
     [PACKAGE_ROOT, 'devDependencies'],
     [resolve(PACKAGE_ROOT, '../../../test/blueprint'), 'dependencies']
@@ -86,20 +87,20 @@ test('public runtime peers declare a minimum while development dependencies stay
   }
 })
 
-test('real DSH compatibility preflight rejects below the minimum and accepts equal or newer runtimes', () => {
+test('real DSH compatibility preflight rejects incompatible versions and accepts the supported 0.4 series', () => {
   const manifest = json(join(PACKAGE_ROOT, 'package.json'))
-  for (const version of ['0.2.0-rc.2', '0.2.0', '0.2.1-alpha.4']) {
+  for (const version of ['0.2.1-rc.2', '0.3.0', '0.4.0-alpha.3', '0.4.0-rc.0', '0.5.0-alpha.1', '0.5.0', '1.0.0']) {
     const issue = evaluatePluginCompatibility(manifest, {}, version)
     assert.ok(issue, `${version} must be rejected`)
     assert.equal(issue.exempted, false)
     assert.ok(Object.keys(issue.requirements).length > 0)
   }
-  for (const version of ['0.2.1-alpha.5', '0.2.1-alpha.6', '0.2.1-alpha.10', '0.2.1-rc.1', '0.2.1', '0.2.2-alpha.1', '0.3.0', '1.0.0']) {
+  for (const version of ['0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.10', '0.4.0', '0.4.1-alpha.1', '0.4.1']) {
     assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, `${version} must satisfy the minimum`)
   }
 })
 
-test('fresh packed host imports and its static/dynamic externals have published peer coverage', t => {
+test('fresh packed host imports and its static/dynamic externals have published peer coverage', async t => {
   assert.ok(existsSync(join(PACKAGE_ROOT, 'lib/index.js')), 'Main-built artifact required; the test never builds')
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'bp-packed-peers-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -118,7 +119,12 @@ test('fresh packed host imports and its static/dynamic externals have published 
   const argv = ['pack', '--ignore-scripts', '--offline', '--json', '--pack-destination', root]
   const packed = spawnSync('npm', argv, { cwd: PACKAGE_ROOT, env, encoding: 'utf8' })
   assert.equal(packed.status, 0, `pack failed: ${packed.error?.message ?? packed.stderr}`)
-  const [{ filename }] = JSON.parse(packed.stdout)
+  const packages = Object.values(JSON.parse(packed.stdout))
+  assert.equal(packages.length, 1)
+  const [{ filename, name }] = packages
+  assert.equal(name, '@xuanling-rs/xuanling-dsh-blueprint')
+  assert.equal(filename, pathBasename(filename))
+  assert.ok(filename.endsWith('.tgz'))
   const extracted = spawnSync('tar', ['-xzf', join(root, filename), '-C', root], { cwd: root, env, encoding: 'utf8' })
   assert.equal(extracted.status, 0, `extract failed: ${extracted.error?.message ?? extracted.stderr}`)
   const plugin = join(root, 'package'),
@@ -183,7 +189,12 @@ try {
     }
   }
   visit(join(plugin, 'lib/index.js'))
-  const source = SOURCE_FILES.flatMap(path => imports(readFileSync(join(PACKAGE_ROOT, path), 'utf8'), path)).filter(entry => external(entry.name))
+  const source = []
+  for (const file of SOURCE_FILES) {
+    const text = readFileSync(join(PACKAGE_ROOT, file), 'utf8')
+    const { code } = await transformWithOxc(text, file, { lang: 'ts' })
+    source.push(...imports(code, file).filter(entry => external(entry.name)))
+  }
   for (const inventory of [source, emitted]) {
     for (const name of REQUIRED) {
       assert.ok(

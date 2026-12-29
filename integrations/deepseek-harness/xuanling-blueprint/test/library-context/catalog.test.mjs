@@ -104,8 +104,11 @@ test('T01: unreadable library reports unavailable without breaking the selector'
   // Simulate a Host registry entry whose root cannot be read by pointing it at
   // a file. The Host still owns the identity; only this library is unavailable.
   const badRoot = join(f.root, 'not-a-directory')
-  const original = f.ctx.workspaceRegistry.list
-  f.ctx.workspaceRegistry.list = () => [...original(), { id: 'ws-offline', path: badRoot, title: 'Offline', sessionIds: [] }]
+  const registry = f.ctx.workspaceRegistry
+  const original = registry.list
+  const mainDirectory = registry.environments.mainDirectory
+  registry.list = () => [...original(), { id: 'ws-offline', defaultEnvironmentId: 'offline', title: 'Offline', sessionIds: [] }]
+  registry.environments.mainDirectory = id => (id === 'offline' ? badRoot : mainDirectory(id))
   assert.equal(existsSync(badRoot), false, 'fixture must not create the unavailable root')
 
   const value = await f.service.listBlueprintLibraries()

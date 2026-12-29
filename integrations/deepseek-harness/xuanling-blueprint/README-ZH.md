@@ -40,33 +40,31 @@ DSH 负责模型、原生会话和工具权限；蓝图负责画布、保存的�
 
 ## 环境要求
 
-- 一个 DSH Web profile。当前开发与 CI fixture 使用 `next` 频道的 DSH `0.2.1-rc.2`；公开
-  运行时 peer 下限为 `>=0.2.1-alpha.5`；兼容性预检会比较预发布版本。
+- 满足 `engines.dsh: ^0.4.0-rc.1` 的 DSH Web profile。开发和测试固定使用 DSH `0.4.0-rc.1`
+  与 Cordis `4.3.0`。
 - 含智能体任务的工作流需要在 DSH 中配置模型 Provider；输入 → 输出图不需要模型。
-- 只有从源码构建插件时才需要 Node.js 22.14 或更新版本。
-- 使用 TeamStage 时需另外显式启用原生 Agent Teams profile。
+- 从源码构建使用 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 12.31.0。
+- 使用 TeamStage 时，在根会话菜单启用「使用智能体团队」。
 
 ## 安装
 
 把已发布包安装到提供 DSH Web 界面的同一个 profile：
 
 ```sh
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.12.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.13.0
 ```
 
 重启该 profile 并刷新 DSH 页面。把 `web` 换成实际使用的 profile；新建的自定义 profile 只包含
 基础 bundle，不会自动包含 Web 应用。
 
-`0.12.0` 面向 DSH `next` 能力频道，开发与测试依赖固定为 `0.2.1-rc.2`，公开运行时 peer 下限
-为 `>=0.2.1-alpha.5`。同一 profile 内的 DSH 包应保持在同一频道。checkout 链接构建见
+安装前核对目标发行版的引擎范围。当前源码使用 DSH 0.4 的 Agent、Session 和工具注册表。
+同一 profile 内的 DSH 包应保持在同一频道。checkout 构建见
 [开发](#开发)。
 
-**自 0.7.0 起的不兼容变更。** `0.12.0` 使用定义 schema v2。已发布的 `0.6.1` 保存的定义（schema v1，包括已移除的
+**自 0.7.0 起的不兼容变更。** `0.13.0` 使用定义 schema v2。已发布的 `0.6.1` 保存的定义（schema v1，包括已移除的
 `toolCall`、`scriptCall`、`subflow`、`iteration` 节点）会被拒绝并返回 `blueprint/definition-invalid`，
 无法打开或运行。请使用[蓝图迁移 Skill](../xuanling-skills/skills/xuanling-blueprint-migrate/SKILL.md)
 准备并校验独立副本，或继续用 `0.6.1` 运行原工作流。迁移需要手动执行；安装新版不会改写定义或 Run 历史。
-
-TeamStage 还需要显式启用原生 Agent Teams profile。
 
 
 侧栏按当前 profile 的全局库和已注册工作区分组。项目定义位于
@@ -296,7 +294,7 @@ Run 启动前冻结完整子图闭包、资源和绑定。随后编辑已保存�
 输出合同。节点完成、取消或需要恢复后，输入关闭，对话历史仍可查看；未确认送达的消息保留
 草稿，并用同一请求身份重试。
 
-主 Agent 负责准备和启动蓝图；启用原生 Team profile 时，Lead 使用相同入口。子流程调用不
+主 Agent 负责准备和启动蓝图；根会话启用 Agent Teams 时，Lead 使用相同入口。子流程调用不
 增加强制 Lead 汇总，结果仍由图中声明的汇总节点处理。
 
 ## 审批与 TeamStage

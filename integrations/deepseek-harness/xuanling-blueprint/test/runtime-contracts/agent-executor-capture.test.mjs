@@ -84,13 +84,13 @@ test('C-02/C-03 reserved structured_output permission cannot be granted by a bus
   assert.equal(result.acceptance.code, 'not-required')
 })
 
-test('C-03 source provenance: compat body is unchanged; full pinned MIT notice and installed tools peer are distributed', () => {
+test('C-03 source provenance: attributed DSH 0.4 derivative is pinned; full pinned MIT notice and installed tools peer are distributed', () => {
   const source = readFileSync(new URL('../../src/host/dsh-structured-compat.ts', import.meta.url))
   const headerEnd = source.indexOf(Buffer.from('*/\n')) + 3
   assert.ok(headerEnd > 3, 'C-03: attribution is a single leading comment')
   assert.equal(
     hash(source.subarray(headerEnd)),
-    '0c911d97ef20b7f18509d7a3e49b0000da1d723aa6e77060161c1ff311596975',
+    'a615e583f067262baa934a3fed677268a353c11e1c857efaa033d788ea6869f1',
     'C-03: compat changes may not silently replace the upstream capture protocol'
   )
   const notice = readFileSync(new URL('../../THIRD-PARTY-NOTICES.md', import.meta.url), 'utf8')
@@ -105,8 +105,8 @@ test('C-03 source provenance: compat body is unchanged; full pinned MIT notice a
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   const lock = readPnpmLock(fileURLToPath(new URL('../../', import.meta.url)))
   assert.ok(pkg.files.includes('THIRD-PARTY-NOTICES.md'), 'C-03: packed candidate includes attribution/license')
-  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], '>=0.2.1-alpha.5')
-  assert.equal(hasPnpmImporterDependency(lock, 'devDependencies', '@deepseek-ai/dsh-tools', '0.2.1-rc.2'), true)
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], '^0.4.0-rc.1')
+  assert.equal(hasPnpmImporterDependency(lock, 'devDependencies', '@deepseek-ai/dsh-tools', '0.4.0-rc.1'), true)
   assert.equal(
     Object.hasOwn(pkg.dependencies ?? {}, '@deepseek-ai/dsh-tools'),
     false,

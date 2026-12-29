@@ -375,3 +375,21 @@ test("current release projections agree while historical 0.2.4 evidence remains 
     "historical 0.2.4 acceptance bytes must not change during the 0.2.5 release",
   );
 });
+
+test("0.4 replacement activation needs scoped changes list, not a public raw MCP tool", () => {
+  const candidate = JSON.parse(JSON.stringify(readFixture("valid.json")).replaceAll("xuanling-dsh-memory", "xuanling-dsh-tools-replace"));
+  candidate.selection.preset = "filesystem-replacement";
+  candidate.events.find((e) => e.question_id === "xuanling_install_preset").answer = candidate.selection.preset;
+  candidate.events.find((e) => e.plan).plan.preset = candidate.selection.preset;
+  expectCode(candidate, "runtime_verification_incomplete");
+  const discovery = candidate.events.find((e) => e.kind === "tool_discovery");
+  const probe = candidate.events.find((e) => e.kind === "tool_call");
+  discovery.tools = ["changes", "edit_batch", "file_hash"];
+  probe.tool = "changes";
+  probe.arguments = { action: "rollback" };
+  expectCode(candidate, "runtime_verification_incomplete");
+  probe.arguments = { action: "list" };
+  assert.equal(verifyTranscript(candidate).terminal_status, "installed_verified");
+  probe.runtime_identity.mcp_contract_version = "2";
+  expectCode(candidate, "runtime_version_incoherent");
+});

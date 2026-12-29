@@ -19,12 +19,12 @@ for (const cancel of [false, true]) {
     const h = await harness(t, {
       onTurn: async call => {
         const decision = await agentEvents(call.agent.ctx, call.agent).waterfall(
-          'agent/request-error',
+          'agent/request-finish',
           {
             turn: 1,
             step: 1,
-            provider: 'contract-provider',
-            failure: { code: 'TRANSPORT', message: 'controlled transient failure' },
+            config: { provider: 'contract-provider' },
+            reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'controlled transient failure' } },
             retryPolicy: { mode: 'normal', maxRetries: 1, retryableCodes: ['TRANSPORT'], initialDelayMs: 0, maxDelayMs: 1, jitterRatio: 0 },
             signal: call.options.signal
           },

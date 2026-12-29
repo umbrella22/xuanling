@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createRequire, stripTypeScriptTypes } from 'node:module'
+import { createRequire } from 'node:module'
+import { transformWithOxc } from 'vite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { installCanvasStyles } from '../../src/client/shared/styles/styles.ts'
@@ -15,13 +16,12 @@ const harnessRequire = createRequire(new URL('../../../../../test/blueprint/pack
 const { chromium } = harnessRequire('playwright')
 const source = readFileSync(new URL('../../src/client/shared/styles/styles.ts', import.meta.url), 'utf8')
 const sourceSha256 = createHash('sha256').update(source).digest('hex')
-const browserModule = stripTypeScriptTypes(source, { mode: 'transform' })
-const browserFragments = Object.fromEntries(
-  ['base', 'canvas', 'panel', 'composition'].map(name => {
-    const fragment = readFileSync(new URL(`../../src/client/shared/styles/${name}.ts`, import.meta.url), 'utf8')
-    return [name, stripTypeScriptTypes(fragment, { mode: 'transform' })]
-  })
-)
+const browserModule = (await transformWithOxc(source, 'styles.ts', { lang: 'ts' })).code
+const browserFragments = {}
+for (const name of ['base', 'canvas', 'panel', 'composition']) {
+  const fragment = readFileSync(new URL(`../../src/client/shared/styles/${name}.ts`, import.meta.url), 'utf8')
+  browserFragments[name] = (await transformWithOxc(fragment, `${name}.ts`, { lang: 'ts' })).code
+}
 const styleId = 'xuanling-blueprint-canvas-css'
 const aliases = {
   base: '--dsw-alias-bg-base',
@@ -150,7 +150,10 @@ async function withFixture(palette, scheme, callback) {
         const fragmentUrls = Object.fromEntries(
           Object.entries(fragments).map(([name, text]) => [name, URL.createObjectURL(new Blob([text], { type: 'text/javascript' }))])
         )
-        const rewritten = Object.entries(fragmentUrls).reduce((text, [name, url]) => text.replace(`from './${name}.ts'`, `from ${JSON.stringify(url)}`), source)
+        const rewritten = Object.entries(fragmentUrls).reduce((text, [name, url]) => {
+          const specifier = `./${name}.ts`
+          return text.replace(JSON.stringify(specifier), JSON.stringify(url)).replace(`'${specifier}'`, JSON.stringify(url))
+        }, source)
         const url = URL.createObjectURL(new Blob([rewritten], { type: 'text/javascript' }))
         try {
           const module = await import(url)

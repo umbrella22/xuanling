@@ -4,15 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml, stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { decodeDefinition } from '../../src/definition/codec.ts'
 import { validateDefinition } from '../../src/definition/validator.ts'
 import { computeRevision } from '../../src/definition/revision.ts'
 import { listHostResources, mergeResourceCatalog, skillProvenance, hostResourceCatalogValue } from '../../src/host/resource-catalog.ts'
 
 const require = createRequire(import.meta.url)
-const includeRequire = createRequire(require.resolve('@deepseek-ai/cordis-plugin-include/package.json'))
-const yaml = includeRequire('js-yaml')
 
 function definition() {
   return {
@@ -126,7 +124,7 @@ test('catalog reads host presets, cwd skills and MCP schemas while omitting prov
       }
     },
     tools: {
-      schemas: () => [
+      getAll: () => [
         { name: 'native_read', description: 'Native' },
         { name: 'mcp__repo__read', description: 'Reads /private/repo/file safely', execute: 'hidden', url: 'https://secret' }
       ]
@@ -170,7 +168,7 @@ test('catalog provenance keeps user/custom and third-party bundled resources exp
         }
       ]
     },
-    tools: { schemas: () => [{ name: 'mcp__custom__read', description: 'Custom MCP' }] }
+    tools: { getAll: () => [{ name: 'mcp__custom__read', description: 'Custom MCP' }] }
   }
   const rows = await listHostResources({ get: name => services[name] })
   assert.deepEqual(
@@ -191,27 +189,23 @@ test('catalog provenance keeps user/custom and third-party bundled resources exp
 
 test('unnamed official preset requires exact public package plugins; user edits and missing proofs remain exportable', async () => {
   for (const id of ['standard', 'ptc', 'minimal', 'cordis']) {
-    const patch = yaml.load(require('node:fs').readFileSync(require.resolve(`@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`), 'utf8'), {
-      schema: entryListSchema
-    })
+    const patch = parseEntryYaml(require('node:fs').readFileSync(require.resolve(`@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`), 'utf8'))
     const plugins = patch.flatMap(row => row.insert ?? []).find(row => row.config?.id === id).config.plugins
     const rows = await listHostResources({
       get: service =>
         service === 'agentPresets'
           ? {
               list: async () => [{ id }],
-              readDocument: async () => ({ agentPreset: id, content: yaml.dump(plugins, { schema: entryListSchema, noRefs: true }) })
+              readDocument: async () => ({ agentPreset: id, content: stringifyEntryYaml(plugins) })
             }
           : undefined
     })
     assert.equal(rows[0].provenance, 'builtin', `public exported ${id} preset must classify by content proof`)
   }
-  const patch = yaml.load(require('node:fs').readFileSync(require.resolve('@deepseek-ai/dsh-web-app/presets/minimal.patch.yml'), 'utf8'), {
-    schema: entryListSchema
-  })
+  const patch = parseEntryYaml(require('node:fs').readFileSync(require.resolve('@deepseek-ai/dsh-web-app/presets/minimal.patch.yml'), 'utf8'))
   const plugins = patch.flatMap(row => row.insert ?? []).find(row => row.config?.id === 'minimal').config.plugins
-  const official = yaml.dump(plugins, { schema: entryListSchema, noRefs: true })
-  const edited = yaml.dump([...plugins, { name: 'user-plugin', config: { token: 'must-stay-private' } }], { schema: entryListSchema, noRefs: true })
+  const official = stringifyEntryYaml(plugins)
+  const edited = stringifyEntryYaml([...plugins, { name: 'user-plugin', config: { token: 'must-stay-private' } }])
   const observe = (content, row = { id: 'minimal' }) =>
     listHostResources({
       get: service =>

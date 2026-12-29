@@ -26,7 +26,7 @@ XuanLing 的进程、项目、Artifact 与 Session 工具，同时不想放弃 D
 | `@xuanling-rs/xuanling-dsh-memory` | 完整九工具 Memory v2 profile；保留全部 DSH 原生工具 | 需要日常可用的持久 Memory。**推荐默认**，搭配 Skills bundle |
 | `@xuanling-rs/xuanling-dsh-skills` | 两个工作流 Skill 与严格覆盖策略；不挂载 MCP Server | 需要工作流 Skill 与严格覆盖策略；搭配一个运行期 bundle |
 | `@xuanling-rs/xuanling-dsh-tools` | 完整 43 工具目录，含全部 17 个文件系统工具；保留原生工具 | 需要 XuanLing 的文件系统、进程、项目、Artifact 或 Session 工具 |
-| `@xuanling-rs/xuanling-dsh-tools-replace` | 用 `read`、`write`、`edit`、`file_hash`、`edit_batch` 和原生 `read_image` 替换 DSH 文本文件工具 | 希望由 XuanLing 接管 DSH 自带的文件系统工具 |
+| `@xuanling-rs/xuanling-dsh-tools-replace` | 替换原生文本工具，增加搜索、项目操作和可逆变更 | 在同一会话内完成受保护的编辑和验证 |
 | `@xuanling-rs/xuanling-dsh-blueprint` | 独立插件：可视化图编辑器、持久 Run、可选 TeamStage | 需要可视化、可复用的 Agent 工作流 |
 
 每个 profile 只能安装 `memory`、`tools`、`tools-replace` 之一：三者都会挂载名为 `xuanling`
@@ -47,7 +47,7 @@ Agent task、Approval、Condition、Join 与 Output 节点，绑定 DSH 现有 A
 
 - DeepSeek Harness，使用内置的 `web` 或 `headless` profile。自定义 profile 名称只从基础
   bundle 初始化，不包含 Web 或 Headless 应用。
-- `dsh` 与 `pnpm` 在 PATH 中；`dsh plugin` 会调用 pnpm。所有 bundle 均声明 Node.js 22.14+。
+- `dsh` 与 `pnpm` 在 PATH 中。宿主要求 Node.js `^24.22.3 || >=26.13.1`。
 - 能访问公开 npm registry。package 安装进 profile，不做全局安装。
 - 支持的原生平台：macOS Apple Silicon（`arm64`）、glibc 2.35+ 的 Linux `x64`、
   Windows `x64` MSVC。其他组合会以明确的 launcher 错误失败。
@@ -55,7 +55,7 @@ Agent task、Approval、Condition、Join 与 Output 节点，绑定 DSH 现有 A
 
 ## 安装
 
-同一 profile 内的 XuanLing 包应固定为同一发行版本。以下示例使用 `0.12.0`。
+同一 profile 内的 XuanLing 包应固定为同一发行版本。以下示例使用 `0.13.0`。
 
 `dsh plugin` 会把参数转发给所选 profile 中的 pnpm，并从公开 npm registry 安装。请把 `web`
 换成你使用的 profile。
@@ -64,8 +64,8 @@ Agent task、Approval、Condition、Join 与 Output 节点，绑定 DSH 现有 A
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-memory@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 dsh --profile web --dump-config
 dsh web
 ```
@@ -80,21 +80,21 @@ dsh web
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-tools@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
 
 ### 文件系统替换
 
-同样需要工作区根目录。该 bundle 会禁用原生 `tool-fs` 行；不要在同一 profile 中再加入
-`xuanling-dsh-tools`。
+同样需要工作区根目录。替换仅在符合条件的本地编码 Agent 中生效，不禁用 Host 全局工具，
+也不改写预设。不要在同一 profile 中再加入 `xuanling-dsh-tools`。
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools-replace@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-tools-replace@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
@@ -102,8 +102,8 @@ dsh web
 ### Blueprint（可选）
 
 ```sh
-pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.12.0
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.12.0
+pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.13.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.13.0
 ```
 
 TeamStage 还需要单独启用原生 Agent Teams profile。
@@ -122,8 +122,8 @@ Job 私有临时存储。此适配层仍只发单轮；多轮走独立 Bridge MC
 2. **试用 Memory。** 让模型用 XuanLing Memory 搜索一个主题：模型会通过
    `mcp_catalog__xuanling` 激活 `memory_search`，再调用 `mcp__xuanling__memory_search`。
    Memory 写入都是提案，只有 `memory_review` 接受后才会成为规范记录，审阅还需经过 DSH 审批。
-   使用完整目录 bundle 时可激活 `system_info` 做快速验证；替换式 bundle 会直接暴露六个文件
-   工具。
+   使用完整目录 bundle 时可激活 `system_info` 做快速验证；替换式 bundle 直接暴露六个文件
+   工具以及 `search`、`project`、`run`、`changes`。
 3. **打开 Blueprint**（若已安装）：在 DSH 侧栏打开 **玄灵蓝图**，按
    [第一个工作流](xuanling-blueprint/README-ZH.md)操作。
 
@@ -144,7 +144,7 @@ Job 私有临时存储。此适配层仍只发单轮；多轮走独立 Bridge MC
 package 集合。用 `dsh plugin --profile <profile> list` 查看已安装插件，用
 `dsh plugin --profile <profile> remove <package>` 移除；变更后重启。
 
-所选 runtime bundle 会把 `@xuanling-rs/xuanling-mcp@0.12.0` 安装到 profile 内，
+所选 runtime bundle 会把 `@xuanling-rs/xuanling-mcp@0.13.0` 安装到 profile 内，
 并从该 profile 的依赖中解析运行时。
 
 ### Memory、文件与 Skill
@@ -156,7 +156,8 @@ Memory v2 是提案优先的：`memory_search` 与 `memory_get` 读取 active �
 
 `tools` bundle 增加全部 17 个 `fs_*` 工具，支持 SHA-256 前置条件、分页读取与搜索、有界输出。
 替换式 bundle 以 `read`、`write`、`edit`、`read_image`、`file_hash`、`edit_batch` 暴露文件
-工具，带同 Session observation 与 DSH 审批。详见 [tools](xuanling-tools/README-ZH.md) 与
+工具，并提供 `search`、`project`、`run`、`changes`，保留同会话观察和 DSH 审批。
+详见 [tools](xuanling-tools/README-ZH.md) 与
 [tools-replace](xuanling-tools-replace/README-ZH.md)。
 
 `xuanling-skills` 增加 `xuanling-memory-workflow`（项目局部事实写入 DSH 文件 Memory，跨项目
@@ -168,7 +169,8 @@ Memory v2 是提案优先的：`memory_search` 与 `memory_get` 读取 active �
 ## 工作方式
 
 官方 `@deepseek-ai/dsh-mcp-client` bridge 会缓存完整 XuanLing 目录，而 bundle 自带的 wrapper
-起初只注册 `mcp_catalog__xuanling`；激活精确 raw name 后，后续模型请求会看到
+起初只注册 `mcp_catalog__xuanling`；可按精确 raw name、多个名称（`activate_many`）或当前可用的能力组
+（`activate_group`）激活。后续模型请求会看到
 `mcp__xuanling__<name>`。这样初始 schema 很小，同时不改变 canonical MCP 合同。schema
 projection、result projection、Skills 策略与替换 facade 的细节见[各 bundle README](#相关链接)。
 
@@ -176,18 +178,17 @@ projection、result projection、Skills 策略与替换 facade 的细节见[各 
 
 ### DSH 运行时频道
 
-- 各 bundle 以 DSH `next` 频道的 `0.2.1-rc.2` 为开发和测试基线。
-- 公开运行时 peer 下限是 `@deepseek-ai/dsh-* >=0.2.1-alpha.5`，预发布版本也参与范围比较。
-- `0.12.0` 面向上述能力频道，旧版 `0.6.1` package 声明的是更早的 DSH 范围。请安装声明范围
-  与自身 profile 匹配的版本，并让同一 profile 中所有 `@deepseek-ai/dsh-*` package 保持在同一
-  频道。DSH 可能停用不兼容插件而不是启动它。
+- 当前源码声明 `engines.dsh: ^0.4.0-rc.1`，开发与测试使用 DSH `0.4.0-rc.1` 和 Cordis `4.3.0`。
+  本检出不支持 0.2、0.3 宿主。
+- 同一 profile 内的 DSH 包应保持在同一频道。安装前核对已发布版本的引擎范围，不要绕过兼容检查。
+  预设变更后新建会话，原有会话保留旧的组合。
 
 ### 限制
 
 - 每个 profile 只能安装 `memory`、`tools`、`tools-replace` 之一；`skills` 是它们共同的
   搭配项。
 - 这些 bundle 不替换 DSH 的 shell、web、LSP、后台任务、PTY 或编排能力；`tools-replace`
-  只禁用原生文本文件工具。
+  保留目标 Agent 作用域以外的原生工具。
 - Memory bundle 只暴露九个 Memory 工具；文件系统、进程、项目、Artifact 或 Session 工具请用
   `tools`。
 - MCP bridge 的单次工具调用上限为 120 秒；更久的任务请使用 DSH 后台 job。

@@ -90,7 +90,8 @@ test('T11b: a second process cannot acquire an active workspace writer', async t
     const child = spawnSync(
       process.execPath,
       [
-        '--experimental-transform-types',
+        '--import',
+        new URL('../../scripts/test-tsx-register.mjs', import.meta.url).href,
         '--input-type=module',
         '-e',
         `

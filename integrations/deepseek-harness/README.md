@@ -32,7 +32,7 @@ XuanLing process, project, artifact, and session tools without giving up DSH-nat
 | `@xuanling-rs/xuanling-dsh-memory` | Complete nine-tool Memory v2 profile; keeps every DSH-native tool | You want durable memory for daily work. **Recommended default**, with the Skills bundle |
 | `@xuanling-rs/xuanling-dsh-skills` | Two workflow Skills plus the strict overwrite policy; no MCP server | You want the workflow Skills and strict overwrite policy; pair it with one runtime bundle |
 | `@xuanling-rs/xuanling-dsh-tools` | Complete 43-tool catalog, including all 17 filesystem tools; keeps native tools | You need XuanLing filesystem, process, project, artifact, or session tools |
-| `@xuanling-rs/xuanling-dsh-tools-replace` | Replaces DSH text file tools with `read`, `write`, `edit`, `file_hash`, `edit_batch`, and native `read_image` | You want XuanLing to handle the filesystem tools DSH ships |
+| `@xuanling-rs/xuanling-dsh-tools-replace` | Replaces native text tools, adds search, project actions and reversible changes | You want guarded editing and verification in one session |
 | `@xuanling-rs/xuanling-dsh-blueprint` | Separate plugin: visual graph editor, durable Runs, optional TeamStage | You want visual, reusable agent workflows |
 
 Install exactly one of `memory`, `tools`, and `tools-replace` per profile: all three mount a server
@@ -54,7 +54,7 @@ not replay unknown effects; optional TeamStage runs one Agent task as a native D
 
 - DeepSeek Harness with a shipped `web` or `headless` profile. A custom profile name starts from the
   base bundle only and has no Web or Headless application.
-- `dsh` and `pnpm` on the PATH; `dsh plugin` invokes pnpm. Every bundle declares Node.js 22.14+.
+- `dsh` and `pnpm` on `PATH`. The host requires Node.js `^24.22.3 || >=26.13.1`.
 - Access to the public npm registry. Packages install into the profile, not globally.
 - A supported native target: macOS Apple Silicon (`arm64`), Linux `x64` with glibc 2.35+, or Windows
   `x64` MSVC. Other combinations fail with an explicit launcher error.
@@ -63,7 +63,7 @@ not replay unknown effects; optional TeamStage runs one Agent task as a native D
 
 ## Install
 
-Pin all XuanLing packages in a profile to the same release. The examples below use `0.12.0`.
+Pin all XuanLing packages in a profile to the same release. The examples below use `0.13.0`.
 
 `dsh plugin` forwards to pnpm in the selected profile and installs from the public npm registry.
 Replace `web` with the profile you use.
@@ -72,8 +72,8 @@ Replace `web` with the profile you use.
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-memory@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-memory@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 dsh --profile web --dump-config
 dsh web
 ```
@@ -88,21 +88,21 @@ fails startup when it is missing and never falls back to DSH's working directory
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-tools@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
 
 ### Filesystem replacement
 
-Same workspace-root requirement. This bundle disables the native `tool-fs` row; do not add
-`xuanling-dsh-tools` to the same profile.
+Use the same workspace root. The replacement mounts inside eligible local coding Agents. It does not
+disable Host tools or rewrite presets. Do not install `xuanling-dsh-tools` in the same profile.
 
 ```sh
 dsh plugin --profile web add \
-  @xuanling-rs/xuanling-dsh-tools-replace@0.12.0 \
-  @xuanling-rs/xuanling-dsh-skills@0.12.0
+  @xuanling-rs/xuanling-dsh-tools-replace@0.13.0 \
+  @xuanling-rs/xuanling-dsh-skills@0.13.0
 export XUANLING_WORKSPACE_ROOT=/absolute/path/to/project
 dsh web
 ```
@@ -110,8 +110,8 @@ dsh web
 ### Blueprint (optional)
 
 ```sh
-pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.12.0
-dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.12.0
+pnpm add --save-exact @xuanling-rs/xuanling-dsh-blueprint@0.13.0
+dsh plugin --profile web add @xuanling-rs/xuanling-dsh-blueprint@0.13.0
 ```
 
 TeamStage needs the native Agent Teams profile enabled separately.
@@ -124,7 +124,7 @@ TeamStage needs the native Agent Teams profile enabled separately.
    through `mcp_catalog__xuanling`, then calls `mcp__xuanling__memory_search`. Memory writes are
    proposals; nothing becomes canonical until `memory_review` accepts one, and the review goes
    through DSH approval. With the full catalog bundle, activate `system_info` to smoke-test; the
-   replacement bundle exposes its six file tools directly.
+   replacement bundle directly exposes file tools, `search`, `project`, `run` and `changes`.
 3. **Open Blueprint** (if installed): open **XuanLing Blueprint** in the DSH sidebar and follow the
    [first workflow](xuanling-blueprint/README.md).
 
@@ -145,7 +145,7 @@ Install into the profile that serves the UI you use. `web` and `headless` are th
 and each keeps its own package set. Use `dsh plugin --profile <profile> list` to inspect installed
 plugins and `dsh plugin --profile <profile> remove <package>` to remove one; restart after a change.
 
-Profile-local `@xuanling-rs/xuanling-mcp@0.12.0` is installed by the selected runtime bundle and
+Profile-local `@xuanling-rs/xuanling-mcp@0.13.0` is installed by the selected runtime bundle and
 resolved from that profile's dependencies.
 
 ### Memory, files and Skills
@@ -157,7 +157,7 @@ lazily on the first valid Memory call; see the [memory bundle](xuanling-memory/R
 
 The `tools` bundle adds all 17 `fs_*` tools with SHA-256 preconditions, paginated reads and searches,
 and bounded output. The replacement bundle projects `read`, `write`, `edit`, `read_image`,
-`file_hash`, and `edit_batch` with same-session observations and DSH approval. See
+`file_hash`, and `edit_batch` with same-session observations, plus `search`, `project`, `run` and `changes`. See
 [tools](xuanling-tools/README.md) and [tools-replace](xuanling-tools-replace/README.md).
 
 `xuanling-skills` adds `xuanling-memory-workflow` (project-local facts in DSH file memory,
@@ -169,7 +169,8 @@ strict overwrite policy that rejects `fs_write_text` overwrites without
 ## How it works
 
 The official `@deepseek-ai/dsh-mcp-client` bridge caches the complete XuanLing catalog while the
-bundle-owned wrapper initially registers only `mcp_catalog__xuanling`; activating an exact raw name
+bundle-owned wrapper initially registers only `mcp_catalog__xuanling`. Select an exact raw name,
+a list (`activate_many`) or an available capability group (`activate_group`). Each activation
 exposes `mcp__xuanling__<name>` on later model requests, which keeps the initial schema small without
 changing the canonical MCP contract. Schema projection, result projection, the Skills policy, and the
 replacement facade are described in the [bundle READMEs](#links).
@@ -178,12 +179,10 @@ replacement facade are described in the [bundle READMEs](#links).
 
 ### DSH runtime channels
 
-- The bundles are developed and tested against DSH `0.2.1-rc.2` from the `next` channel.
-- The public runtime peer floor is `@deepseek-ai/dsh-* >=0.2.1-alpha.5`, with prereleases included in
-  range checks.
-- Release `0.12.0` targets this capability channel. The earlier `0.6.1` packages declare an older DSH
-  range. Install a version whose declared range matches your profile, and keep every
-  `@deepseek-ai/dsh-*` package in one profile on the same channel. DSH can disable an incompatible
+- The source bundles declare `engines.dsh: ^0.4.0-rc.1`; development installs pin DSH `0.4.0-rc.1`
+  and Cordis `4.3.0`. Host 0.2 and 0.3 integrations are not supported in this checkout.
+- Keep every DSH package on the same channel. Confirm the installed release’s engine range before
+  changing a profile. Start a new session after changing presets; do not use version exemptions.
   plugin instead of starting it.
 
 ### Limits
@@ -191,7 +190,7 @@ replacement facade are described in the [bundle READMEs](#links).
 - Install exactly one of `memory`, `tools`, and `tools-replace` per profile; `skills` is the companion
   for any of them.
 - The bundles do not replace DSH's shell, web, LSP, background-job, PTY, or orchestration
-  capabilities; `tools-replace` disables only the native text file tools.
+  capabilities. `tools-replace` leaves native registrations in place outside its Agent scope.
 - The Memory bundle exposes only the nine Memory tools; use `tools` for filesystem, process, project,
   artifact, or session tools.
 - The MCP bridge allows 120 seconds per tool call; use DSH background jobs for longer work.

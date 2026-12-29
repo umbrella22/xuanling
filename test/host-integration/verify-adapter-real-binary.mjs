@@ -7,7 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import catalog from "../../crates/xuanling-mcp/tests/snapshots/tools-list.json" with { type: "json" };
 
+const expectedFsNames = catalog.map(({ name }) => name).filter((name) => name.startsWith("fs_")).sort();
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
 const adapters = [
   {
@@ -161,8 +163,9 @@ async function runAdapter({ host, path: adapterPath, childArgs, projection }, bi
         seenCursors.add(cursor);
       }
     } while (cursor);
-    assert.equal(tools.length, 16, `${host}: complete fs catalog`);
-    assert.equal(new Set(tools.map((tool) => tool.name)).size, 16, `${host}: unique fs catalog`);
+    const names = tools.map((tool) => tool.name);
+    assert.equal(new Set(names).size, names.length, `${host}: unique fs catalog`);
+    assert.deepEqual(names.sort(), expectedFsNames, `${host}: complete fs catalog`);
 
     const called = await request("tools/call", {
       name: "fs_hash",

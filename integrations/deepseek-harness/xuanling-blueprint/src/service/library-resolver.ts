@@ -21,6 +21,7 @@ export interface WorkspaceEntry {
   readonly id: string
   readonly path: string
   readonly title: string
+  readonly sessionIds: readonly string[]
 }
 
 export interface ExecutionTarget {
@@ -59,7 +60,7 @@ function errorCode(error: unknown): string | undefined {
 /** Visible workspace entries in Host order. Malformed rows are skipped rather
  * than allowed to break every library read. */
 export function workspaceEntries(ctx: Context): WorkspaceEntry[] {
-  let registry: { list?: () => unknown } | undefined
+  let registry: { list(): unknown; environments: { mainDirectory(id: string): unknown } } | undefined
   try {
     registry = (ctx as HostContext).get('workspaceRegistry') as typeof registry
   } catch {
@@ -76,13 +77,19 @@ export function workspaceEntries(ctx: Context): WorkspaceEntry[] {
   const entries: WorkspaceEntry[] = []
   for (const value of values) {
     if (value === null || typeof value !== 'object') continue
-    const row = value as { id?: unknown; path?: unknown; title?: unknown }
-    // Older/duck-typed registries may expose only `path`. Derive a stable ID
-    // from the Host-provided absolute path instead of dropping the workspace.
-    if (typeof row.path !== 'string' || !isAbsolute(row.path)) continue
-    const id = typeof row.id === 'string' && row.id.length > 0 ? row.id : configuredWorkspaceId(resolve(row.path))
-    const title = typeof row.title === 'string' && row.title.length > 0 ? row.title : id
-    entries.push({ id, path: resolve(row.path), title })
+    const row = value as { id?: unknown; title?: unknown; defaultEnvironmentId?: unknown; sessionIds?: unknown }
+    if (typeof row.id !== 'string' || !row.id || typeof row.defaultEnvironmentId !== 'string' || !row.defaultEnvironmentId) continue
+    try {
+      const path = registry.environments.mainDirectory(row.defaultEnvironmentId)
+      if (typeof path !== 'string' || !isAbsolute(path)) continue
+      const { id } = row
+      const title = typeof row.title === 'string' && row.title.length > 0 ? row.title : id
+      const sessionIds = Array.isArray(row.sessionIds) ? row.sessionIds.filter((item): item is string => typeof item === 'string') : []
+      entries.push({ id, path: resolve(path), title, sessionIds })
+    } catch {
+      // A removed environment cannot supply a root; never substitute the process cwd.
+      continue
+    }
   }
   return entries
 }

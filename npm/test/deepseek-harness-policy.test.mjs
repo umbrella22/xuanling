@@ -177,7 +177,7 @@ test("the same listener covers a Code Mode sub-dispatch and delegates safe calls
   const denied = await listener({
     name: guardedTool,
     arguments: { path: "existing.txt", content: "next", mode: "overwrite" },
-    parent: Symbol("run-code-parent"),
+    parent: { token: Object.freeze({}), host: undefined },
   }, next);
   assert.equal(denied.kind, "deny");
   assert.equal(nextCalls, 0);
@@ -185,7 +185,7 @@ test("the same listener covers a Code Mode sub-dispatch and delegates safe calls
   const allowed = await listener({
     name: guardedTool,
     arguments: { path: "new.txt", content: "new", mode: "create" },
-    parent: Symbol("run-code-parent"),
+    parent: { token: Object.freeze({}), host: undefined },
   }, next);
   assert.deepEqual(allowed, { kind: "allow", marker: "downstream" });
   assert.equal(nextCalls, 1);

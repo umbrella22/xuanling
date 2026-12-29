@@ -15,10 +15,23 @@ returned by the fixture provider is synthetic; it is not a cost measurement.
 | --- | --- | --- |
 | Shared stdio protocol | [Receipt-only settlement and deterministic suites](2026-12-02-stdio-finish.txt) | How a host projects the two MCP representations into model context |
 | macOS arm64 native workers | [Codex 0.172.0, DSH 0.2.2-rc.5, ZCode 0.18.3](2026-12-02-native-workers.txt); [Codex 0.173.0 + `run`](2026-12-02-codex-0.173.0-native-workers.txt); [per-turn custom provider verification and wrong-route control](2026-12-02-cli-and-provider-qualification.txt) | Real-provider behavior and other versions/targets |
+| Current DSH worker, macOS arm64 | [DSH 0.4.0-rc.1, three runs](2026-12-29-dsh-0.4.0-rc.1-macos.txt) | Synthetic loopback only; historical 0.2 receipts no longer unlock the worker |
 | Native controllers | [Codex 0.171.0 loopback](2026-11-24-codex-controller.txt); [Antigravity attempt](2026-11-24-antigravity-attempt.txt) stopped before its first tool call | Independent signed-in Antigravity journey and controller usage |
 | Linux x64 GNU / Windows x64 MSVC | All-targets cross-check from macOS | Native worker isolation, continuation and cleanup on each OS |
 
 ## Reproduce a worker qualification
+
+For the DSH-only macOS arm64 gate, install the frozen test harness with the
+workspace Node and pnpm versions. The probe uses the public headless CLI, a
+fresh private home, a loopback-only sandbox and synthetic model responses.
+It checks the single-turn patch before cleanup, a two-turn history witness,
+a rejected request and disposal with a suspended Job.
+
+```sh
+pnpm --dir test/blueprint install --frozen-lockfile
+cargo build --locked -p xuanling-harness-bridge --bin harness-bridge
+for i in 1 2 3; do python3 scripts/harness-bridge/qualify-dsh-macos.py || exit 1; done
+```
 
 From the repository root on macOS arm64 with Codex, DSH, Node and ZCode installed:
 

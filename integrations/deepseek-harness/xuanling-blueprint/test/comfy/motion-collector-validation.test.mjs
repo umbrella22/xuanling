@@ -268,20 +268,7 @@ test('native focus discovery checks current focus and uses only genuinely unboun
   }
 })
 test('installed DSH RPC codec accepts only the actual motion route response correlated to its request', async () => {
-  const installed = readFileSync(join(ROOT, 'test/blueprint/node_modules/@deepseek-ai/dsh-client-connection/lib/client.browser.js'), 'utf8')
-  assert.equal(installed.split('return module.exports;').length, 2)
-  let client
-  // Expose the installed private caller in memory; its codec/correlation code is unchanged.
-  runInNewContext(installed.replace('return module.exports;', 'return { ...module.exports, createWebConnectionRpc };'), {
-    window: {
-      __ModuleLoader__: {
-        load: entry => {
-          client = entry.factory()
-        }
-      }
-    },
-    crypto: globalThis.crypto
-  })
+  const client = await import('@deepseek-ai/dsh-client-connection/src/client/rpc.ts')
   assert.equal(typeof client.createWebConnectionRpc, 'function')
   const source = readFileSync(join(HERE, 'comfy-motion-ui.mjs'), 'utf8'),
     start = source.indexOf('const transport = async route'),
@@ -580,7 +567,7 @@ function fixture(t) {
       temp_root: tempRoot,
       platform: 'darwin/arm64',
       node: process.version,
-      dsh_version_output: '0.2.1-rc.2',
+      dsh_version_output: '0.4.0-rc.1',
       browser_version: 'unit-browser'
     },
     artifacts: {

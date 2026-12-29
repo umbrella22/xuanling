@@ -1,0 +1,33 @@
+Native DSH worker, macos-aarch64, Node 24.24.0, frozen test/blueprint CLI.
+Date: 2026-12-29 (Asia/Shanghai). Base revision, binary and probe digests pinned in host-capabilities.json.
+Command: for round in 1 2 3; do echo "Run $round"; python3 -B scripts/harness-bridge/qualify-dsh-macos.py --bridge "$CARGO_TARGET_DIR/debug/harness-bridge" || exit 1; done
+The three identical bridge_sha256 lines are omitted below; their exact value is pinned in the contract.
+Network limited by sandbox-exec to localhost. No live account or signed-in controller claim.
+
+Run 1
+worker-only qualification; synthetic loopback, no signed-in controller or external model
+headless 0.4.0-rc.1 direct one-shot: no transcript or session database before cleanup
+negotiated 2025-06-18
+bridge 0.12.0 admission: disabled / isolated_temporary
+bridge one-shot: completed and cleaned
+resume: two turns, same private transcript and history nonce, replay deduplicated, usage and finish cleanup confirmed
+HTTP 401: AUTH_REQUIRED, no key disclosure, cleanup confirmed
+orderly shutdown: suspended Job removed
+Run 2
+worker-only qualification; synthetic loopback, no signed-in controller or external model
+headless 0.4.0-rc.1 direct one-shot: no transcript or session database before cleanup
+negotiated 2025-06-18
+bridge 0.12.0 admission: disabled / isolated_temporary
+bridge one-shot: completed and cleaned
+resume: two turns, same private transcript and history nonce, replay deduplicated, usage and finish cleanup confirmed
+HTTP 401: AUTH_REQUIRED, no key disclosure, cleanup confirmed
+orderly shutdown: suspended Job removed
+Run 3
+worker-only qualification; synthetic loopback, no signed-in controller or external model
+headless 0.4.0-rc.1 direct one-shot: no transcript or session database before cleanup
+negotiated 2025-06-18
+bridge 0.12.0 admission: disabled / isolated_temporary
+bridge one-shot: completed and cleaned
+resume: two turns, same private transcript and history nonce, replay deduplicated, usage and finish cleanup confirmed
+HTTP 401: AUTH_REQUIRED, no key disclosure, cleanup confirmed
+orderly shutdown: suspended Job removed

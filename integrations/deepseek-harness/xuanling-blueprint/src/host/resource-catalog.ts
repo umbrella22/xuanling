@@ -11,7 +11,7 @@ import type { ResourceKind, ResourceRef } from '../definition/types.ts'
 import { createRequire } from 'node:module'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml as parseComposition } from '@deepseek-ai/cordis-plugin-include'
 import { canonicalJson } from '../definition/document.ts'
 
 export type HostResourceKind = 'agent' | 'skill' | 'mcp'
@@ -79,15 +79,6 @@ type HostContext = Context & { get(service: string): unknown }
 
 const officialPresetIds = new Set(['standard', 'ptc', 'minimal', 'cordis'])
 const require = createRequire(import.meta.url)
-// `entryListSchema` is constructed by cordis-plugin-include's js-yaml 4.x
-// dependency. Resolve that same dependency from the plugin package so the
-// schema instance is consumed by the parser implementation that owns it.
-const includeRequire = createRequire(require.resolve('@deepseek-ai/cordis-plugin-include/package.json'))
-
-function parseComposition(content: string): unknown {
-  const yaml = includeRequire('js-yaml') as { load(content: string, options: { schema: unknown }): unknown }
-  return yaml.load(content, { schema: entryListSchema })
-}
 
 /** Public display.isBuiltInPreset supplies the candidate IDs. Public exported
  * dsh-web-app preset patches supply the content proof, including !!js data.
@@ -263,9 +254,9 @@ export async function listHostResources(ctx: Context, options: ListHostResources
     }
   }
 
-  const tools = host.get('tools') as { schemas?: () => ToolSchemaRow[] } | undefined
-  if (typeof tools?.schemas === 'function') {
-    for (const schema of tools.schemas()) {
+  const tools = host.get('tools') as { getAll?: () => ToolSchemaRow[] } | undefined
+  if (typeof tools?.getAll === 'function') {
+    for (const schema of tools.getAll()) {
       // Only MCP client tools are host MCP resources. Native DSH tools are
       // already part of the runtime and must not appear as exportable refs.
       if (!/^mcp__[^/\\]+__[^/\\]+$/.test(schema.name)) continue

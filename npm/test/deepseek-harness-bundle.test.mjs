@@ -16,8 +16,8 @@ import { readWorkspaceVersion } from "../scripts/shared.mjs";
 //     replacement patch mounts its same-name facade around the official bridge;
 //   - the recommended memory bundle exposes the complete canonical memory
 //     profile without replacing any built-in harness tool;
-//   - the replace bundle disables exactly the built-in tool-fs row, with
-//     full-row restatement, and selectively restores native read_image;
+//   - replacement is opt-in and scoped to an Agent. No bundle may disable
+//     or replace a profile-wide tool row or rewrite a built-in preset;
 //   - public install commands target a shipped runnable profile, never a
 //     base-only arbitrary profile;
 //   - the ZCode-only compat shim never appears in any DeepSeek config;
@@ -213,6 +213,31 @@ function mountRow(patchText) {
   return inserts[0].insert[0];
 }
 
+test("the shipped DSH plugins and validation workspaces target one host generation", () => {
+  for (const name of [...bundles, "xuanling-skills", "xuanling-blueprint", "xuanling-harness"]) {
+    const pkg = readJson(path.join(name, "package.json"));
+    assert.equal(pkg.engines.dsh, "^0.4.0-rc.1", name);
+    assert.equal(pkg.engines.node, "^24.22.3 || >=26.13.1", name);
+    for (const [key, version] of Object.entries({ ...pkg.peerDependencies, ...pkg.dependencies })) {
+      if (key.startsWith("@deepseek-ai/dsh-")) assert.equal(version, pkg.engines.dsh, `${name}: ${key}`);
+    }
+  }
+  const ui = readJson(path.join("xuanling-blueprint", "package.json"));
+  const probe = JSON.parse(readFileSync(path.join(repoRoot, "test/blueprint/package.json"), "utf8"));
+  for (const pkg of [ui, probe]) {
+    assert.equal(pkg.packageManager, "pnpm@12.31.0");
+    const packages = { ...pkg.dependencies, ...pkg.devDependencies };
+    assert.equal(packages["@deepseek-ai/dsh"], "0.4.0-rc.1");
+    assert.equal(packages["@deepseek-ai/cordis"], "4.3.0");
+    for (const retired of ["dsh-experimental-agent-team-profile", "dsh-workflow"]) {
+      assert.equal(packages[`@deepseek-ai/${retired}`], undefined, `${pkg.name}: retired ${retired}`);
+    }
+    for (const [key, version] of Object.entries(packages)) {
+      if (key.startsWith("@deepseek-ai/dsh-")) assert.equal(version, packages["@deepseek-ai/dsh"], `${pkg.name}: ${key}`);
+    }
+  }
+});
+
 test("bundle manifests declare the dsh bundle and pin the npm version", () => {
   const npmPackage = JSON.parse(
     readFileSync(path.join(repoRoot, "npm", "packages", "xuanling-mcp", "package.json"), "utf8"),
@@ -223,7 +248,7 @@ test("bundle manifests declare the dsh bundle and pin the npm version", () => {
     assert.equal(manifest.version, npmPackage.version, `${bundle}: version tracks the npm package`);
     assert.equal(manifest.license, "MIT", `${bundle}: license`);
     assert.ok(
-      manifest.dependencies?.["@deepseek-ai/dsh-mcp-client"] === "^0.2.1-rc.2",
+      manifest.dependencies?.["@deepseek-ai/dsh-mcp-client"] === "^0.4.0-rc.1",
       `${bundle}: pins the harness MCP bridge package`,
     );
     const expectedFiles = bundle === "xuanling-memory"
@@ -247,6 +272,8 @@ test("bundle manifests declare the dsh bundle and pin the npm version", () => {
             "README-ZH.md",
             "cordis.patch.yml",
             "filesystem-facade.mjs",
+            "agent-tools.mjs",
+            "changes.mjs",
             "mcp-result-adapter.mjs",
           ]
         : [
@@ -268,7 +295,7 @@ test("bundle manifests declare the dsh bundle and pin the npm version", () => {
   assert.equal(replace.name, "@xuanling-rs/xuanling-dsh-tools-replace");
   assert.equal(
     replace.dependencies?.["@deepseek-ai/dsh-tool-fs"],
-    "^0.2.1-rc.2",
+    "^0.4.0-rc.1",
     "replacement facade uses the official native image implementation",
   );
 });
@@ -449,6 +476,9 @@ test("bundle-owned lazy bridge registers only catalog until exact activation", a
   const applyOfficialBridge = async (projectedCtx, config) => {
     assert.equal(config.serverName, "xuanling");
     assert.equal(config.failOnStartupError, true, "lazy wrapper fails closed on startup discovery");
+    assert.equal(config.toolLoading, "eager", "the wrapper captures all official definitions privately");
+    assert.equal(config.closeTimeoutMs, 5_000);
+    assert.equal(config.toolExposure, undefined);
     projectedCtx.effect(() => {
       let disposers = [];
       replaceBridgeGeneration = (nextDefinitions) => {
@@ -537,6 +567,165 @@ test("bundle-owned lazy bridge registers only catalog until exact activation", a
   assert.equal(registered.size, 0, "plugin disposal removes catalog and activated definitions");
 });
 
+// Use the frozen descriptions: a mention in prose must not outrank the tool being requested.
+const fullToolList = JSON.parse(readFileSync(
+  path.join(repoRoot, "crates", "xuanling-mcp", "tests", "snapshots", "tools-list.json"),
+  "utf8",
+)).map(({ name, description }) => ({ name: `mcp__xuanling__${name}`, description }));
+
+async function mountCatalog(t, { memory = false, beforeRegister } = {}) {
+  const bundle = memory ? "xuanling-memory" : "xuanling-tools";
+  const bridge = await import(pathToFileURL(path.join(integrationRoot, bundle, "lazy-mcp-client.mjs")).href);
+  const registered = new Map();
+  const effects = [];
+  const ctx = {
+    tools: {
+      register(definition) {
+        beforeRegister?.(definition.name);
+        assert.equal(registered.has(definition.name), false, `duplicate registration: ${definition.name}`);
+        registered.set(definition.name, definition);
+        return () => registered.delete(definition.name);
+      },
+    },
+    effect(setup) { effects.push(setup()); },
+  };
+  let reload;
+  const config = { serverName: "xuanling", closeTimeoutMs: 2_000, toolLoading: "on-demand" };
+  await bridge.applyWithOfficialBridge(ctx, config, async (scope, options) => {
+    assert.equal(options.toolLoading, "eager");
+    assert.equal(options.closeTimeoutMs, 2_000, "preserve the configured close timeout");
+    let dispose = [];
+    reload = (items) => {
+      for (const remove of dispose.reverse()) remove();
+      dispose = [];
+      for (const item of items) dispose.push(scope.tools.register(item));
+    };
+    reload(memory ? fullToolList.filter(({ name }) => name.startsWith("mcp__xuanling__memory_")) : fullToolList);
+    scope.effect(() => () => reload([]));
+  });
+  assert.deepEqual([...registered.keys()], ["mcp_catalog__xuanling"]);
+  t.after(() => {
+    for (const dispose of effects.reverse()) dispose();
+    assert.equal(registered.size, 0);
+  });
+  return { registered, reload, catalog: registered.get("mcp_catalog__xuanling") };
+}
+
+test("catalog ranks search aliases, paginates the entire list, and never activates implicitly", async (t) => {
+  const { catalog, registered } = await mountCatalog(t);
+  for (const [query, rawName] of [
+    ["批量编辑", "fs_edit_batch"], [" Batch   Edit ", "fs_edit_batch"], ["edit batch", "fs_edit_batch"],
+    ["grep", "fs_search"], ["撤销", "change_rollback"], ["fs_edit", "fs_edit"],
+  ]) {
+    const result = await catalog.execute({ query });
+    assert.equal(result.matches[0]?.raw_name, rawName, query);
+    assert.equal(result.query, query);
+    assert.deepEqual(result.active_tools, []);
+  }
+  const names = [];
+  let offset = 0;
+  do {
+    const page = await catalog.execute({ query: "", offset });
+    assert.equal(page.matched_tools, fullToolList.length);
+    assert.ok(page.matches.length <= 8);
+    names.push(...page.matches.map((entry) => entry.public_name));
+    assert.equal(page.truncated, names.length < fullToolList.length);
+    assert.equal(page.next_offset, page.truncated ? names.length : undefined);
+    offset = page.next_offset;
+  } while (offset !== undefined);
+  assert.deepEqual(names.sort(), fullToolList.map((entry) => entry.name).sort());
+  assert.equal(registered.size, 1);
+});
+
+test("catalog activates exact names and capability groups in one call and survives resync", async (t) => {
+  const { catalog, registered, reload } = await mountCatalog(t);
+  const request = {
+    query: "批量编辑", activate_many: ["fs_search", "fs_edit_batch", "fs_search"],
+    activate_group: "project", activate: "project_detect",
+  };
+  const active = ["fs_edit_batch", "fs_search", "project_command", "project_detect", "project_run"];
+  for (const call of [1, 2]) {
+    const result = await catalog.execute(request);
+    assert.equal(result.activated, "project_detect");
+    assert.equal(result.matches[0].active, true);
+    assert.deepEqual(result.active_tools, active, `call ${call}`);
+    assert.equal(registered.size, active.length + 1);
+  }
+  const subset = fullToolList.filter(({ name }) => !name.endsWith("__project_run"));
+  reload(subset);
+  assert.equal(registered.has("mcp__xuanling__project_run"), false);
+  assert.deepEqual((await catalog.execute({ query: "" })).available_groups, ["coding", "filesystem", "changes", "memory"]);
+  await assert.rejects(
+    catalog.execute({ query: "", activate: "fs_stat", activate_group: "project" }),
+    /XUANLING_CATALOG_UNKNOWN_GROUP/,
+  );
+  assert.equal(registered.has("mcp__xuanling__fs_stat"), false);
+  const next = fullToolList.map((tool) => ({ ...tool }));
+  reload(next);
+  for (const raw of active) {
+    const key = `mcp__xuanling__${raw}`;
+    assert.equal(registered.get(key), next.find((tool) => tool.name === key));
+  }
+});
+
+test("catalog validates the whole request and rolls back just the newly registered tools", async (t) => {
+  const attempts = [];
+  let fail = true;
+  const { catalog, registered, reload } = await mountCatalog(t, {
+    beforeRegister(name) {
+      attempts.push(name);
+      if (fail && name === "mcp__xuanling__fs_edit") throw new Error("registry unavailable");
+    },
+  });
+  await catalog.execute({ query: "", activate: "fs_read_text" });
+  const initial = [...registered.keys()];
+  attempts.length = 0;
+  for (const invalid of [
+    { activate_many: [] }, { activate_many: "fs_edit" }, { activate_many: ["fs_search", 42] },
+    { activate_many: ["fs_search", "FS_EDIT"] }, { activate_many: ["fs_search", " fs_edit"] },
+    { activate_group: "all" }, { activate_group: "constructor" }, { activate: "grep" },
+    { offset: -1 }, { offset: 0.5 }, { offset: null }, { activate_many: ["fs_search"], unknown: true },
+  ]) {
+    await assert.rejects(catalog.execute({ query: "", activate: "system_info", ...invalid }), /XUANLING_CATALOG_/);
+    assert.deepEqual(attempts, []);
+  }
+  const request = { query: "", activate_many: ["fs_read_text", "fs_search", "fs_edit"] };
+  await assert.rejects(catalog.execute(request), /registry unavailable/);
+  assert.deepEqual(attempts, ["mcp__xuanling__fs_search", "mcp__xuanling__fs_edit"]);
+  assert.deepEqual([...registered.keys()], initial);
+  fail = false;
+  reload(fullToolList);
+  assert.deepEqual([...registered.keys()], initial, "no phantom activations after failed batch");
+  assert.deepEqual((await catalog.execute(request)).active_tools, ["fs_edit", "fs_read_text", "fs_search"]);
+});
+
+test("catalog coding and filesystem groups contain only their exact frozen members", async (t) => {
+  const { catalog } = await mountCatalog(t);
+  const coding = await catalog.execute({ query: "", activate_group: "coding" });
+  assert.deepEqual(coding.active_tools, ["fs_edit", "fs_edit_batch", "fs_glob", "fs_read_text", "fs_search"]);
+  const filesystem = await catalog.execute({ query: "", activate_group: "filesystem" });
+  assert.deepEqual(filesystem.active_tools, fullToolList
+    .map(({ name }) => name.slice("mcp__xuanling__".length))
+    .filter((raw) => raw.startsWith("fs_"))
+    .sort());
+  const changes = await catalog.execute({ query: "", activate_group: "changes" });
+  assert.deepEqual(changes.active_tools, ["change_commit", "change_rollback", ...filesystem.active_tools]);
+});
+
+test("Memory-only discovery cannot advertise or activate unrelated groups or aliases", async (t) => {
+  const { catalog, registered } = await mountCatalog(t, { memory: true });
+  const result = await catalog.execute({ query: "批量编辑" });
+  assert.equal(result.total_tools, 9);
+  assert.deepEqual(result.matches, []);
+  assert.deepEqual(result.available_groups, ["memory"]);
+  await assert.rejects(catalog.execute({ query: "", activate_group: "filesystem" }), /XUANLING_CATALOG_/);
+  await assert.rejects(catalog.execute({ query: "", activate_many: ["memory_get", "fs_search"] }), /UNKNOWN_TOOL/);
+  assert.equal(registered.size, 1);
+  const activated = await catalog.execute({ query: "", activate_group: "memory" });
+  assert.equal(activated.active_tools.length, 9);
+  assert.ok(activated.active_tools.every((name) => name.startsWith("memory_")));
+});
+
 test("full-tool bundles require an explicit workspace root and memory has no fs root argv", () => {
   for (const bundle of fullCatalogBundles) {
     const config = mountRow(readText(path.join(bundle, "cordis.patch.yml"))).config;
@@ -576,29 +765,24 @@ test("the recommended bundle exposes only the complete memory profile", () => {
     const fullRow = mountRow(readText(path.join(bundle, "cordis.patch.yml")));
     assert.ok(
       !fullRow.config.args.includes("--tool-profile"),
-      `${bundle}: compatibility variant still exposes the full catalog`,
+      `${bundle}: private bridge must retain the complete canonical catalog`,
     );
   }
 });
 
-test("additive bundles preserve native filesystem rows and replacement disables only tool-fs", () => {
-  for (const bundle of lazyBundles) {
-    const entries = parsePatch(readText(path.join(bundle, "cordis.patch.yml")));
-    assert.equal(
-      entries.filter((entry) => entry.disabled === true).length,
-      0,
-      `${bundle}: native tool rows remain enabled`,
-    );
+test("the replacement only adds an Agent-scoped facade and keeps Host rows intact", () => {
+  for (const bundle of bundles) {
     const patch = readText(path.join(bundle, "cordis.patch.yml"));
+    const entries = parsePatch(patch);
+    assert.equal(entries.length, 1, `${bundle} only inserts its own row`);
+    const row = mountRow(patch);
+    assert.equal(row.id, bundle);
     assert.doesNotMatch(patch, /read_image disappears|Known regressions in this variant/);
+    if (bundle === "xuanling-tools-replace") {
+      assert.equal(row.config.scopeToAgent, true);
+      assert.equal(row.config.agentTools, true);
+    }
   }
-  const replacementEntries = parsePatch(readText(path.join("xuanling-tools-replace", "cordis.patch.yml")));
-  const disabled = replacementEntries.filter((entry) => entry.disabled === true);
-  assert.deepEqual(
-    disabled.map(({ id, name }) => ({ id, name })),
-    [{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs" }],
-    "replacement disables the one native row that owns read/write/edit/read_image",
-  );
 });
 
 test("replacement bundle installs an explicit same-name filesystem facade", () => {

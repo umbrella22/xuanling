@@ -39,19 +39,7 @@ for (const backend of ['directory']) {
     const task = { id: 'task-owned', revision: 2, status: 'in_progress' }
     const calls = { interrupts: [], drains: [], deletes: [], drivers: 0 }
     const team = {
-      membership(agent) {
-        assert.equal(agent, lead)
-        return { root: lead, id: 'team-owned', role: 'lead', name: 'lead' }
-      },
-      listMembers() {
-        return [{ id: member.sessionId, name: member.name, role: 'teammate', status: member.status }]
-      },
-      spawnTeammate() {
-        throw new Error('UNEXPECTED_NATIVE_SPAWN')
-      },
-      sendMessage() {
-        throw new Error('UNEXPECTED_NATIVE_MESSAGE')
-      },
+      isEnabled: agent => agent === lead,
       createTask() {
         throw new Error('UNEXPECTED_NATIVE_CREATE')
       },
@@ -70,33 +58,43 @@ for (const backend of ['directory']) {
         task.revision = 3
         task.status = 'deleted'
         return structuredClone(task)
-      },
-      async waitForChange() {
-        return { timedOut: true }
-      },
-      interrupt(agent, name) {
-        assert.equal(agent, lead)
-        calls.interrupts.push(name)
-        return { previousStatus: 'running' }
+      }
+    }
+    const child = {
+      id: member.sessionId,
+      session: { header: { parentSession: lead.id } },
+      async whenIdle() {
+        calls.drains.push([member.sessionId])
+        drainEntered.resolve()
+        await releaseDrain.promise
+        member.status = 'inactive'
+      }
+    }
+    const subagents = {
+      rootOf: () => lead,
+      listDescendants: async parentId => [
+        {
+          id: member.sessionId,
+          kind: 'child',
+          mode: 'continuable',
+          parentId,
+          depth: 1,
+          path: member.name,
+          activity: member.status
+        }
+      ],
+      interrupt(id, authority) {
+        assert.equal(id, member.sessionId)
+        assert.equal(authority.kind, 'ancestor')
+        assert.equal(authority.agent, lead)
+        calls.interrupts.push(member.name)
       }
     }
     const values = new Map([
-      ['agents', { get: id => (id === lead.id ? lead : undefined) }],
+      ['agents', { get: id => (id === lead.id ? lead : id === child.id ? child : undefined) }],
       ['agentTeams', team],
-      ['tools', { get: () => undefined }],
-      [
-        'subagents',
-        {
-          async drainChildren(agent, ids) {
-            assert.equal(agent, lead)
-            assert.deepEqual(ids, [member.sessionId])
-            calls.drains.push([...ids])
-            drainEntered.resolve()
-            await releaseDrain.promise
-            member.status = 'inactive'
-          }
-        }
-      ]
+      ['tools', { get: () => undefined, getRegistration: () => undefined }],
+      ['subagents', subagents]
     ])
     const service = Object.create(BlueprintService.prototype)
     service.ctx = { get: key => values.get(key) }
@@ -167,7 +165,7 @@ for (const backend of ['directory']) {
       calls.drivers++
       await this.store.bindTeamStage(runId, {
         stageId: 'work',
-        teamId: 'team-owned',
+        teamId: lead.id,
         leadSessionId: lead.id,
         taskSpecificationFingerprint: digest('task'),
         attemptId: args.attemptId
@@ -177,7 +175,7 @@ for (const backend of ['directory']) {
       const claim = {
         runId,
         stageId: 'work',
-        teamId: 'team-owned',
+        teamId: lead.id,
         actorSessionId: member.sessionId,
         memberId: member.memberId,
         taskId: task.id,
@@ -303,7 +301,7 @@ for (const backend of ['directory']) {
     })
     await store.bindTeamStage(runId, {
       stageId: 'work',
-      teamId: 'team-owned',
+      teamId: 'lead-session',
       leadSessionId: 'lead-session',
       taskSpecificationFingerprint: digest('task'),
       attemptId: attempt.attemptId
@@ -315,7 +313,7 @@ for (const backend of ['directory']) {
       const facts = {
         runId,
         stageId: 'work',
-        teamId: 'team-owned',
+        teamId: 'lead-session',
         actorSessionId: 'lead-session',
         effectId: `known-${kind}`,
         kind,

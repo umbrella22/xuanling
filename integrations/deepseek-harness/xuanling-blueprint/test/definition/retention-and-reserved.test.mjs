@@ -11,6 +11,8 @@ import { admitResourceRef, isPackageReservedPath } from '../../src/security/reso
 import { pruneCandidates } from '../../src/service/apply-service.ts'
 import { toolsetBindingDigest } from '../../src/service/binding-facts.ts'
 import { definition } from '../feedback-fixtures.mjs'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import { fixtureTools } from '../runtime-contracts/dsh-fixture.mjs'
 
 function scratch(t, prefix) {
   const root = mkdtempSync(join(tmpdir(), prefix))
@@ -86,7 +88,7 @@ test('toolset binding digest ignores registry order and keeps an unreadable regi
     { name: 'a', parameters: { type: 'string' } },
     { name: 'unselected', parameters: {} }
   ]
-  const ctx = list => ({ get: service => (service === 'tools' ? { schemas: () => list } : undefined) })
+  const ctx = list => ({ get: service => (service === 'tools' ? { getRegistration: name => list.find(entry => entry.name === name) } : undefined) })
   const forward = toolsetBindingDigest(ctx(schemas), ['a', 'b'])
   assert.equal(toolsetBindingDigest(ctx([...schemas].reverse()), ['b', 'a']), forward)
   assert.notEqual(toolsetBindingDigest(ctx([{ ...schemas[0], parameters: { type: 'array' } }, schemas[1]]), ['a', 'b']), forward)
@@ -98,6 +100,42 @@ test('toolset binding digest ignores registry order and keeps an unreadable regi
   const unavailable = toolsetBindingDigest(broken, ['b', 'a', 'b'])
   assert.equal(toolsetBindingDigest(broken, ['a', 'b']), unavailable)
   assert.notEqual(unavailable, toolsetBindingDigest(ctx([]), ['a', 'b']))
+})
+
+test('PTC binds the selected registration schema even though only run_code is a root entry', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('systemPrompt', { tools: () => () => {}, section: () => () => {}, getSectionOrder: () => 100 })
+  ctx.provide('ptcRuntime', { language: 'typescript' })
+  const tools = fixtureTools(ctx, 'ptc')
+  const register = type =>
+    tools.register({
+      name: 'selected',
+      description: 'bound test tool',
+      parameters: { type: 'object', properties: { arg: { type } } },
+      output: { schema: { type: 'object', properties: {} }, render: () => [] },
+      execute: async () => ({})
+    })
+  const dispose = register('string')
+  assert.deepEqual(
+    tools.getAll().map(item => item.name),
+    ['run_code']
+  )
+  const initial = toolsetBindingDigest(ctx, ['selected'])
+  assert.notEqual(initial, toolsetBindingDigest(ctx, []))
+  dispose()
+  register('number')
+  assert.notEqual(initial, toolsetBindingDigest(ctx, ['selected']))
+  const agent = {}
+  const scope = createScope(ctx, agent)
+  try {
+    scope.ctx.tools.restrict({ allow: [] })
+    assert.equal(tools.getRegistration('selected', agent), undefined)
+    toolsetBindingDigest(ctx, ['selected'])
+    assert.equal(tools.getRegistration('selected', agent), undefined, 'metadata collection must not grant a hidden tool')
+  } finally {
+    await scope.dispose()
+  }
 })
 
 test('maxQueuedToolRuns accepts only a positive safe integer', async () => {

@@ -97,10 +97,11 @@ test('live profile overlay uses public DSH seams and never carries credential by
   const encoded = JSON.stringify({ overlay, redacted })
 
   assert.equal(overlay.runtime.surface, 'public-agent-team')
-  assert.equal(overlay.runtime.requiresNativeTeamProfile, true)
+  assert.equal(overlay.runtime.requiresNativeTeamService, true)
   assert.equal(overlay.runtime.syntheticModel, false)
   assert.equal(overlay.runtime.directProviderHttp, false)
-  assert.deepEqual(overlay.bundles, ['@deepseek-ai/dsh-experimental-agent-team-profile'])
+  assert.deepEqual(overlay.bundles, [])
+  assert.deepEqual(overlay.patch.find(row => row.id === 'agent-team')?.config, { defaultEnabled: true })
   assert.equal(overlay.environment.BP_LIVE_TEAM_PROVIDER_KEY_FILE, '/tmp/isolated-live-key.txt')
   assert.equal(redacted.key_file, '<provided>')
   assert.equal(redacted.key_read, false)

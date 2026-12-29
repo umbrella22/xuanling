@@ -1478,6 +1478,56 @@ fn copy_directory_replicates_symlinks() {
     );
 }
 
+#[test]
+fn entry_kinds_agree_across_walkers_and_symlink_modes() {
+    use fs::EntryKind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let context = ctx(&root.to_string_lossy());
+    std::fs::create_dir(root.join("nested")).unwrap();
+    std::fs::write(root.join("source"), b"text").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("source", root.join("alias")).unwrap();
+
+    for respect_gitignore in [false, true] {
+        for follow_symlinks in [false, true] {
+            let result = fs::fs_list(
+                &context,
+                &fs::FsListRequest {
+                    path: root.to_string_lossy().into_owned(),
+                    base_dir: None,
+                    recursive: false,
+                    max_depth: None,
+                    limit: None,
+                    cursor: None,
+                    include_hidden: true,
+                    respect_gitignore,
+                    follow_symlinks,
+                    max_output_bytes: None,
+                },
+            )
+            .unwrap();
+            let item = |name: &str| {
+                result
+                    .entries
+                    .iter()
+                    .find(|entry| std::path::Path::new(&entry.path).ends_with(name))
+                    .unwrap()
+            };
+            assert_eq!(item("nested").kind, EntryKind::Directory);
+            assert_eq!(item("source").kind, EntryKind::File);
+            #[cfg(unix)]
+            if follow_symlinks {
+                assert_eq!(item("alias").kind, EntryKind::File);
+                assert_eq!(item("alias").symlink_target, None);
+            } else {
+                assert_eq!(item("alias").kind, EntryKind::Symlink);
+                assert_eq!(item("alias").symlink_target.as_deref(), Some("source"));
+            }
+        }
+    }
+}
+
 /// `offset + length` must not overflow u64 and panic on a hostile request
 /// (review P1). The request is clamped to EOF and returns a normal result.
 #[test]

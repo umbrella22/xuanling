@@ -15,7 +15,7 @@ import type { ConversationController } from '../logic/conversation-controller.ts
 import { conversationInspectableCall, conversationTeamMembers, projectFrozenCanvas } from './conversation-canvas.ts'
 import { installCanvasStyles } from '../../../shared/styles/styles.ts'
 import { installConversationStyles } from './conversation-styles.ts'
-import { flowAriaLabels } from '../../authoring/presenters/canvas-presentation.ts'
+import { conversationFitPadding, flowAriaLabels } from '../../authoring/presenters/canvas-presentation.ts'
 import type { ChatNavigation, OpenExecutionChat } from '../logic/chat-navigation.ts'
 import type { FrozenFlowEdge, FrozenNodeData } from './conversation-canvas.ts'
 import { edgeTypes, frozenContentShape, nodeTypes } from './conversation-renderers.tsx'
@@ -28,6 +28,7 @@ export interface ConversationViewInjected {
   createPlanEditor?: (sessionId: string, asset?: AssetRef) => React.ComponentType<BlueprintLocaleProps>
   openSession?: OpenExecutionChat
   chatNavigation?: ChatNavigation
+  selectChat?: () => void
 }
 const planStatusKey = (status: string): BlueprintLocaleKey => {
   switch (status) {
@@ -60,9 +61,6 @@ const miniMapNodeColor = (node: DisplayFlowNode): string =>
   node.type === 'frozen' ? (miniMapKindColors[(node.data as FrozenNodeData).node.kind] ?? '#939aa4') : '#939aa4'
 const noChatRequest = () => null
 const noChatSubscription = () => () => {}
-/** Read-only canvas: the graph is the subject, so fit it close to the frame edges
- * while reserving room for the floating legend above and minimap below. */
-const conversationFitPadding = { top: 0.16, right: 0.06, bottom: 0.16, left: 0.06 } as const
 type Props = ConvViewProps & BlueprintLocaleProps & ConversationViewInjected
 type DisplayFlowNode = ConversationDisplayNode | ConversationDisplayGroup
 /** DSH owns the resident composer and pendingInteraction. This seat only observes durable Runs. */
@@ -73,7 +71,7 @@ export function ConversationBlueprintView({
   inspectCall,
   openSession,
   chatNavigation,
-  openView,
+  selectChat,
   createPlanEditor
 }: Props): React.ReactElement {
   const snapshot = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
@@ -93,8 +91,8 @@ export function ConversationBlueprintView({
   const [pickerNodeId, setPickerNodeId] = React.useState<string | null>(null)
   const [planError, setPlanError] = React.useState<{ associationId: string; code: string } | null>(null)
   React.useEffect(() => {
-    if (chatRequest?.sessionId === sessionId && openView && chatNavigation?.consume(sessionId, chatRequest.requestId)) openView('chat', '')
-  }, [chatRequest, chatNavigation, sessionId, openView])
+    if (chatRequest?.sessionId === sessionId && selectChat && chatNavigation?.consume(sessionId, chatRequest.requestId)) selectChat()
+  }, [chatRequest, chatNavigation, sessionId, selectChat])
   const openChat = (target: string) => {
     void Promise.resolve(openSession?.(target, snapshot.value?.status === 'bound' ? snapshot.value.selected.source?.sessionId : undefined)).then(
       opened => setChatUnavailable(opened !== true),

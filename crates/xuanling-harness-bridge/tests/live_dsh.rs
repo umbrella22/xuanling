@@ -19,7 +19,7 @@ const PROGRAM_ENV: &str = "HARNESS_BRIDGE_LIVE_DSH_PROGRAM";
 const VERSION_ENV: &str = "HARNESS_BRIDGE_LIVE_DSH_VERSION";
 const DEFAULT_PROGRAM: &str =
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
-const DEFAULT_VERSION: &str = "0.2.2-rc.5";
+const DEFAULT_VERSION: &str = "0.4.0-rc.1";
 /// Name only. The value is never read or printed by the test.
 const PROVIDER_KEY: &str = "DEEPSEEK_API_KEY";
 

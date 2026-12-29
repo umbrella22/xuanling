@@ -139,7 +139,7 @@ export function parseTeamStageCollectorConfiguration(argv = [], env = process.en
 export function buildLiveTeamStageProfileOverlay(config) {
   if (config?.mode !== 'live') fail('LIVE_TEAM_CONFIGURATION_MISSING', { field: 'mode' })
   return Object.freeze({
-    bundles: Object.freeze(['@deepseek-ai/dsh-experimental-agent-team-profile']),
+    bundles: Object.freeze([]),
     environment: Object.freeze({
       BP_LIVE_TEAM_PROVIDER_KEY_FILE: config.keyFile,
       BP_LIVE_TEAM_PROVIDER_BASE_URL: config.baseUrl,
@@ -147,6 +147,7 @@ export function buildLiveTeamStageProfileOverlay(config) {
       BP_LIVE_TEAM_PROVIDER_PROTOCOL: config.protocol,
     }),
     patch: Object.freeze([
+      Object.freeze({ id: 'agent-team', config: Object.freeze({ defaultEnabled: true }) }),
       Object.freeze({ id: 'llm-pi-ai', config: Object.freeze({ providers: Object.freeze({
         'blueprint-live': Object.freeze({
           apiKeyEnv: 'BP_LIVE_TEAM_PROVIDER_KEY',
@@ -164,7 +165,7 @@ export function buildLiveTeamStageProfileOverlay(config) {
     ]),
     runtime: Object.freeze({
       surface: 'public-agent-team',
-      requiresNativeTeamProfile: true,
+      requiresNativeTeamService: true,
       syntheticModel: false,
       directProviderHttp: false,
     }),
