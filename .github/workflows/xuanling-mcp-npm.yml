@@ -95,7 +95,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Install supported npm CLI
-        run: npm install --global npm@12.2.3
+        run: node npm/scripts/setup-runner-npm.mjs
       - name: Build release binary
         run: cargo build --locked --release --target ${{ matrix.rust_target }} -p xuanling-mcp
       - name: Smoke native MCP protocol

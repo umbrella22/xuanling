@@ -65,6 +65,21 @@ test("shared runner invokes the Windows npm CLI directly without rewriting nativ
   );
 });
 
+test("native CI pins the selected npm CLI ahead of the Node-bundled Windows copy", () => {
+  const injected = "C:/runner/temp/release/npm/bin/npm-cli.js";
+  const node = "C:/node/node.exe";
+  assert.deepEqual(resolveCommandForPlatform("npm", "win32", {
+    execPath: node,
+    exists: () => true,
+    env: { npm_execpath: injected, Path: "C:/node" },
+  }), { command: node, argsPrefix: [injected] });
+  for (const file of ["npm-publish.yml", "xuanling-mcp-npm.yml", "harness-bridge-npm.yml"]) {
+    const source = readFileSync(path.join(repoRoot, ".github", "workflows", file), "utf8");
+    const native = source.split(/^  [\w-]+:$/m).find((job) => job.includes("x86_64-pc-windows-msvc"));
+    assert.ok(native?.includes("node npm/scripts/setup-runner-npm.mjs"), `${file}: use pinned npm for Windows`);
+  }
+});
+
 test("synthetic release fixture is hash-pinned before distribution tests use it", () => {
   const manifest = JSON.parse(readFileSync(path.join(fixtureRoot, "synthetic-tree.json"), "utf8"));
   const payload = readFileSync(path.join(fixtureRoot, manifest.path));

@@ -75,7 +75,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: npm install --global npm@12.2.3
+      - name: Install supported npm CLI
+        run: node npm/scripts/setup-runner-npm.mjs
       - name: Run deterministic Bridge contracts on the native runner
         run: cargo test --locked -p xuanling-harness-bridge --lib --test cli_run --test contract --test native_sessions --test protocol --test lifecycle --test report --test host_protocol
       - run: cargo build --locked --release --target ${{ matrix.rust_target }} -p xuanling-harness-bridge --bin harness-bridge
